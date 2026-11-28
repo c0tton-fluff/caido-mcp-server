@@ -25,6 +25,7 @@ func newTestServeCmd() *cobra.Command {
 	cmd.Flags().Bool("enforce-scope", false, "")
 	cmd.Flags().StringSlice("toolsets", nil, "")
 	cmd.Flags().Bool("compact", false, "")
+	cmd.Flags().StringSlice("plugins", nil, "")
 	return cmd
 }
 
@@ -47,12 +48,14 @@ func TestServeOptions(t *testing.T) {
 				"enforce-scope": "true",
 				"compact":       "true",
 				"toolsets":      "traffic,replay",
+				"plugins":       "quickssrf:createSession,quickssrf:getInteractions",
 			},
 			want: tools.Options{
 				ReadOnly:     true,
 				EnforceScope: true,
 				Compact:      true,
 				Toolsets:     []string{"traffic", "replay"},
+				Plugins:      []string{"quickssrf:createSession", "quickssrf:getInteractions"},
 			},
 		},
 		{
@@ -62,12 +65,14 @@ func TestServeOptions(t *testing.T) {
 				"CAIDO_MCP_ENFORCE_SCOPE": "true",
 				"CAIDO_MCP_COMPACT":       "1",
 				"CAIDO_MCP_TOOLSETS":      "traffic,scopes",
+				"CAIDO_MCP_PLUGINS":       "quickssrf,403bypasser:getScans",
 			},
 			want: tools.Options{
 				ReadOnly:     true,
 				EnforceScope: true,
 				Compact:      true,
 				Toolsets:     []string{"traffic", "scopes"},
+				Plugins:      []string{"quickssrf", "403bypasser:getScans"},
 			},
 		},
 		{
@@ -112,6 +117,7 @@ func TestServeOptions(t *testing.T) {
 				"CAIDO_MCP_ENFORCE_SCOPE",
 				"CAIDO_MCP_COMPACT",
 				"CAIDO_MCP_TOOLSETS",
+				"CAIDO_MCP_PLUGINS",
 			} {
 				t.Setenv(k, tc.env[k])
 			}
@@ -139,7 +145,8 @@ func TestServeOptions(t *testing.T) {
 			if got.ReadOnly != tc.want.ReadOnly ||
 				got.EnforceScope != tc.want.EnforceScope ||
 				got.Compact != tc.want.Compact ||
-				!slices.Equal(got.Toolsets, tc.want.Toolsets) {
+				!slices.Equal(got.Toolsets, tc.want.Toolsets) ||
+				!slices.Equal(got.Plugins, tc.want.Plugins) {
 				t.Fatalf("serveOptions = %+v, want %+v", got, tc.want)
 			}
 		})

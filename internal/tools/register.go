@@ -209,6 +209,15 @@ type Options struct {
 	// list. Results still carry structured content; only the up-front
 	// description shrinks (about a third of the list).
 	Compact bool
+	// Plugins enables the opt-in caido_call_plugin tool for the listed
+	// manifestIds or manifestId:function entries (e.g. "quickssrf" or
+	// "quickssrf:createSession"). Empty leaves caido_call_plugin unregistered.
+	// Withheld under ReadOnly or EnforceScope.
+	Plugins []string
+	// TokenProvider supplies the Caido bearer token for non-GraphQL REST
+	// routes (such as plugin backend calls). When nil, falls back to
+	// auth.StaticToken().
+	TokenProvider func(context.Context) (string, error)
 }
 
 // ToolsetNames returns the selectable toolset names and aliases with a
@@ -284,9 +293,23 @@ func RegisterAllWith(
 	if err != nil {
 		return 0, err
 	}
+	allowlist, err := ParsePluginAllowlist(opts.Plugins)
+	if err != nil {
+		return 0, err
+	}
 	var selected []registerFunc
+	adminSelected := false
 	for _, g := range groups {
 		selected = append(selected, g.tools...)
+		if g.name == "admin" {
+			adminSelected = true
+		}
+	}
+	if allowlist != nil && adminSelected {
+		tokenProvider := opts.TokenProvider
+		selected = append(selected, func(s *mcp.Server, c *caido.Client) {
+			RegisterCallPluginToolWith(s, c, allowlist, tokenProvider)
+		})
 	}
 
 	// Normalize the input schemas advertised to clients (see

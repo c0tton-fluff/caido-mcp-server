@@ -22,8 +22,9 @@ import (
 
 // scopeLockedTools are withheld while scope is enforced: each one can
 // change which hosts count as in scope (editing scopes, or switching to a
-// project with different ones). An agent that could call them could let
-// itself out.
+// project with different ones), or send traffic whose targets the server
+// cannot inspect (plugin backend calls). An agent that could call them could
+// step outside the enforced scope.
 var scopeLockedTools = []string{
 	"caido_create_scope",
 	"caido_update_scope",
@@ -31,6 +32,7 @@ var scopeLockedTools = []string{
 	"caido_select_project",
 	"caido_create_project",
 	"caido_delete_project",
+	"caido_call_plugin",
 }
 
 // enforceScope is the replay.TargetGuard for scope enforcement. The scopes

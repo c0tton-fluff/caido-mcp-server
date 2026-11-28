@@ -54,6 +54,10 @@ func init() {
 	serveCmd.Flags().Bool("compact", false,
 		"Leave output schemas out of the advertised tool list, about a third "+
 			"of its size (or set CAIDO_MCP_COMPACT=1)")
+	serveCmd.Flags().StringSlice("plugins", nil,
+		"Opt in to caido_call_plugin for these plugin manifestIds or manifestId:function "+
+			"entries, comma separated (or set CAIDO_MCP_PLUGINS). Off by default; "+
+			"withheld under --read-only and --enforce-scope")
 	rootCmd.AddCommand(serveCmd)
 }
 
@@ -96,6 +100,12 @@ func serveOptions(cmd *cobra.Command) (tools.Options, error) {
 			opts.Toolsets = strings.Split(v, ",")
 		}
 	}
+	opts.Plugins, _ = cmd.Flags().GetStringSlice("plugins")
+	if len(opts.Plugins) == 0 {
+		if v := os.Getenv("CAIDO_MCP_PLUGINS"); v != "" {
+			opts.Plugins = strings.Split(v, ",")
+		}
+	}
 	return opts, nil
 }
 
@@ -132,6 +142,10 @@ func runServe(cmd *cobra.Command, args []string) error {
 		if err != nil {
 			return fmt.Errorf("failed to create client: %w", err)
 		}
+		staticTok := token
+		opts.TokenProvider = func(context.Context) (string, error) {
+			return staticTok, nil
+		}
 	} else {
 		client, err = caido.NewClient(
 			caido.Options{URL: caidoURL},
@@ -146,9 +160,9 @@ func runServe(cmd *cobra.Command, args []string) error {
 		}
 		client.SetAccessToken(token)
 
-		client.SetTokenRefresher(
-			auth.NewTokenRefresher(caidoURL, tokenStore),
-		)
+		refresher := auth.NewTokenRefresher(caidoURL, tokenStore)
+		client.SetTokenRefresher(refresher)
+		opts.TokenProvider = refresher
 	}
 
 	server := newServer(opts)
@@ -193,7 +207,14 @@ func logStartup(
 	}
 	if opts.EnforceScope {
 		fmt.Fprintln(os.Stderr,
-			"  Scope:      enforced (out-of-scope targets refused; scope and project tools withheld)")
+			"  Scope:      enforced (out-of-scope targets refused; scope, project and plugin call tools withheld)")
+	}
+	if len(opts.Plugins) > 0 {
+		status := strings.Join(opts.Plugins, ",")
+		if opts.ReadOnly || opts.EnforceScope {
+			status += " (withheld by safety mode)"
+		}
+		fmt.Fprintf(os.Stderr, "  Plugins:    %s\n", status)
 	}
 	fmt.Fprintln(os.Stderr,
 		"  Transport:  stdio (ready, waiting for MCP client)")

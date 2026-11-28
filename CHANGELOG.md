@@ -5,6 +5,7 @@ All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
 ### Added
+- **Opt-in plugin backend calls (`--plugins` / `CAIDO_MCP_PLUGINS`) and richer `caido_list_plugins`.** `caido_list_plugins` now reports each package's `manifestId` and backend state (`id`, `enabled`, `running`, `error`). A new `caido_call_plugin` tool calls registered plugin backend functions (`POST /plugin/backend/{id}/function`), strictly **off by default** unless the operator explicitly opts in with `--plugins` / `CAIDO_MCP_PLUGINS` (e.g. `quickssrf` or function-scoped `quickssrf:createSession,quickssrf:getInteractions`). Always withheld under `--read-only` and `--enforce-scope`, reuses the server's serialized token refresher, blocks HTTP redirects, checks `backend.enabled`, and caps output at 1 MiB (default 20 KB).
 - **WebSocket replay entries can be read and drafted.** `caido_get_replay_entry` now reads WebSocket replay entries (`sessionKind`: `auto`/`HTTP`/`WS`; auto tries HTTP and falls back to WS on not-found) and returns the kind, redacted handshake request/response, pending draft, recorded frames (`messageLimit`, default 20, max 100) and `streamId` for paging via `caido_list_ws_messages`. Binary frames return base64 and truncated UTF-8 text frames keep whole runes. Two new write tools in the `websocket` toolset — `caido_set_ws_message_draft` (fetches only `draft.editorState` and caps the echoed preview at 2000 bytes) and `caido_clear_ws_message_draft` — manage the staged draft.
 
 ## [4.6.0] - 2026-11-24

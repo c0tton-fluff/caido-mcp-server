@@ -36,10 +36,25 @@ jobs:
         with:
           ref: ${{ inputs.tag || github.ref }}
 
+      # Build with the latest stable Go, the toolchain the CI vulncheck job
+      # evaluates. The go.mod minimum (go 1.25.0) is a compatibility floor
+      # that the test and lint jobs keep honest; it is not a toolchain to
+      # ship. A binary built with it carries a standard library without any
+      # security fix released since, and the vulncheck job (which runs on
+      # stable) would not see that.
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
-          go-version-file: go.mod
+          go-version: stable
+          check-latest: true
           cache: true
+
+      # Refuse to publish when the toolchain about to build the binaries has
+      # a known vulnerability this code reaches. Same pinned govulncheck as
+      # ci.yml, run here so the verdict covers what is actually shipped.
+      - name: govulncheck (release toolchain)
+        run: |
+          go version
+          go run golang.org/x/vuln/cmd/govulncheck@v1.5.0 ./...
 
       - name: Derive VERSION
         id: version
@@ -61,7 +76,7 @@ jobs:
           ./scripts/build.sh "${{ steps.version.outputs.VERSION }}"
 
       - name: Generate checksums
-        run: cd dist && sha256sum * > sha256sums.txt
+        run: cd dist && sha256sum -- * > sha256sums.txt
 
       - name: Publish release
         # SHA-pinned (not @v3): this action has contents:write and a tag can

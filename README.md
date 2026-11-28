@@ -16,251 +16,53 @@
   <a href="https://github.com/c0tton-fluff/caido-mcp-server/actions/workflows/ci.yml"><img src="https://github.com/c0tton-fluff/caido-mcp-server/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
 </p>
 
+<p align="center">
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#what-it-can-do">Capabilities</a> ·
+  <a href="#safety-controls">Safety controls</a> ·
+  <a href="#code-mode">Code Mode</a> ·
+  <a href="#mcp-tools">Tools</a> ·
+  <a href="#cli">CLI</a>
+</p>
+
 ---
 
-## What It Does
+## Overview
 
-Two ways to interact with your Caido proxy:
+`caido-mcp-server` connects your [Caido](https://caido.io) proxy to AI assistants and to your terminal:
 
 - **MCP Server** - expose 78 tools (or 2 tools in opt-in `--code-mode`) and 6 read-only resources to AI assistants (Claude Code, Cursor, etc.) via the Model Context Protocol
 - **CLI** - standalone terminal client for pentesters, including `caido-cli exec` to run sandboxed JavaScript workflows against Caido
 
 Both share the same auth token, the same Go SDK, and the same codebase.
 
-## Features
+What you get:
 
-| Category | Capabilities |
-|----------|-------------|
-| **Proxy History** | Search requests with HTTPQL, get full request/response details, diff two responses |
-| **Replay** | Send HTTP requests (raw or a pasted cURL command), get response inline (status, headers, body). Per-session cookie jar auto-persists `Set-Cookie` between calls |
-| **WebSocket** | Browse WS history; open a socket through Caido Replay (0.59+), send frames, long-poll pushed frames (e.g. graphql-ws subscriptions), read WS replay entries and stage/clear message drafts, close |
-| **Code Mode** | Opt-in sandboxed JavaScript execution (`--code-mode` and `caido-cli exec`) over QuickJS-NG WASM: shrinks 78 tools to 2 (`caido_search` + `caido_execute`) and runs loops, filtering, diffs, and JWT/base64 decoding in one call |
-| **Race conditions** | Single-packet, last-byte-sync and sequential runs through Caido Replay Pipelines (0.59+), with a status-code tally per run |
-| **Automate** | Access fuzzing sessions, results, and payloads. Start/pause/resume/cancel tasks |
-| **Findings** | Create, list, delete, and export security findings |
-| **Sitemap** | Browse discovered endpoints |
-| **Scopes** | Full lifecycle: create, rename, delete target scope definitions; check if a host/URL is in scope |
-| **Projects** | Full lifecycle: create, rename, select, delete projects |
-| **Workflows** | List, run, and toggle automation workflows |
-| **Tamper** | List, create, update, toggle, and delete Match & Replace rules in all four GUI modes (update raw, update value, add, remove); dry-run a rule against a raw request before committing it |
-| **Intercept** | Check status, pause/resume, list/forward/drop intercepted requests |
-| **Environments** | Create, select, delete variable environments (tokens, keys) |
-| **Filters** | Create, list, and delete saved HTTPQL filter presets |
-| **Hosted Files** | List payload files served by Caido |
-| **Tasks** | List and cancel running background tasks |
-| **Plugins** | List installed plugin packages with `manifestId` and backend health (`id`, `enabled`, `running`, `error`); opt-in allowlisted backend function calls via `--plugins` |
-| **Instance** | Get Caido version and platform info |
+- **Works on real traffic.** Search history with HTTPQL, replay and edit requests, run race conditions, drive Automate, and open WebSockets, all through Caido.
+- **Sized for a model's context.** Response fingerprints, adaptive body limits, toolsets, compact mode and an opt-in Code Mode keep what the model reads small.
+- **The operator stays in control.** Credential redaction is on by default; read-only mode, scope enforcement and plugin allowlists are one flag each.
+- **Static Go binaries.** macOS, Linux and Windows on amd64 and arm64, built without CGO.
 
-**Built-in security and performance:**
+Works with Caido 0.57+. Race pipelines, WebSocket replay and pass-through options need Caido 0.59+.
 
-- Credential redaction - Authorization, Cookie, and API key headers are redacted in tool output by default (including raw request/response dumps and the `caido://requests/{id}` resource); opt out with `CAIDO_ALLOW_SENSITIVE_HEADERS` (see [Revealing sensitive headers](#revealing-sensitive-headers))
-- Secret environment variables - values of `SECRET` variables are redacted in `caido_list_environments`; the same opt-out applies
-- Read-only mode - `serve --read-only` registers only the tools that read state, so nothing that sends traffic or changes the project can be called (see [Read-only mode](#read-only-mode))
-- Scope enforcement - `serve --enforce-scope` refuses any request, batch, race or WebSocket connection to a host outside the project scope, and withholds the tools that could change the scope (see [Scope enforcement](#scope-enforcement))
-- Toolsets, compact mode, and Code Mode - `serve --toolsets core --compact` cuts the advertised tool list to ~27.8 KB, and opt-in `serve --code-mode` replaces all 78 tools with 2 tools (`caido_search` + `caido_execute`, 3.4 KB tool list) over a QuickJS-NG WASM sandbox (see [Toolsets](#toolsets) and [Code Mode](#code-mode))
-- Opt-in plugin backend calls - `serve --plugins quickssrf:createSession,quickssrf:getInteractions` exposes `caido_call_plugin` strictly for operator-allowlisted plugins/functions (off by default, always withheld under `--read-only` and `--enforce-scope`)
-- Tool annotations - every tool declares `readOnlyHint`/`destructiveHint`/`idempotentHint`/`openWorldHint` so MCP clients can distinguish read-only, destructive, and external-network tools
-- Session cookie jar - RFC 6265 jar per replay session; `Set-Cookie` from a response is auto-attached to the next `send_request` against the same session
-- Response fingerprinting - auto-detects content kind (json/html/xml/text/binary) so agents know what they're dealing with
-- Adaptive body limits - JSON gets 4KB, HTML 3KB, binary 200B (override with explicit `bodyLimit`)
-- Response diff - repeated identical responses in the same session collapse to a one-line summary, saving tokens
-- Input validation - length limits on all string inputs to prevent context flooding
-- Token auto-refresh - expired OAuth tokens refresh mid-session automatically
-- Session reuse - single replay session per server lifetime, no sprawl
+## Contents
 
-### Session cookie jar
-
-The `caido_send_request` tool maintains an in-memory `http.CookieJar` per replay session. Cookies set via `Set-Cookie` in any response are stored and auto-injected into subsequent requests targeting the same RFC 6265 domain/path. Pass `useCookieJar: false` to a single call to disable injection (useful for session-fixation testing or to verify auth gates). Use `caido_clear_session_cookies` to wipe a session jar between test runs and `caido_get_session_cookies` to introspect what is stored (cookie values are not returned, only metadata).
-
-The output of `caido_send_request` includes a `cookieJar` block with `injectedCookies` (names sent on this call) and `storedCookies` (names captured from `Set-Cookie`), so the LLM can verify the chain stayed authenticated.
-
-### Response fingerprinting
-
-Every `caido_send_request` / `caido_batch_send` response includes a compact fingerprint so an agent can reason about a response without the full body:
-
-- `title` - HTML `<title>`, if present
-- `redirectTarget` - Location target on a 3xx
-- `setCookies` - names set via `Set-Cookie` (values are never included)
-- `wordCount` - body word count, for size/diff comparison
-- `notableHeaders` - non-standard response headers (`Server`, `X-Powered-By`, custom `X-*`). App and flag signal often hides here - check these on every response, including 4xx/5xx.
-
-The fingerprint stays populated even when `includeBody: false`.
-
-### Revealing sensitive headers
-
-By default, sensitive headers (`Authorization`, `Cookie`, `Set-Cookie`, `Proxy-Authorization`, `X-Api-Key`, `X-Auth-Token`, `X-CSRF-Token`, `X-XSRF-Token`, `X-Amz-Security-Token`, `X-Access-Token`, `X-Session-Token`, `Private-Token`, `Api-Key`, `X-Secret-Key`, `X-Functions-Key`) are replaced with `[REDACTED]` in tool output (and CLI output) to avoid leaking credentials into the model context. On an authorized engagement where you need the real values — to analyze or replay a captured authenticated request, or to produce a working `caido_export_curl` PoC — set `CAIDO_ALLOW_SENSITIVE_HEADERS` to a truthy value (`1`, `true`):
-
-```json
-{
-  "mcpServers": {
-    "caido": {
-      "command": "caido-mcp-server",
-      "args": ["serve"],
-      "env": {
-        "CAIDO_URL": "http://127.0.0.1:8080",
-        "CAIDO_ALLOW_SENSITIVE_HEADERS": "true"
-      }
-    }
-  }
-}
-```
-
-When enabled, real credential values flow through tool output to the model; leave it unset to keep redaction. The same toggle reveals the values of `SECRET` environment variables in `caido_list_environments`. It does not affect the session cookie jar, which only ever reports cookie names and metadata, never values.
-
-### Read-only mode
-
-Start the server with `--read-only` (or set `CAIDO_MCP_READ_ONLY=1`) to expose only the tools annotated read-only. Tools that send traffic or change the Caido project are not registered at all, so a client cannot call them even by name. Use it to let an agent review captured traffic without the ability to touch a target or the project.
-
-```json
-{
-  "mcpServers": {
-    "caido-readonly": {
-      "command": "caido-mcp-server",
-      "args": ["serve", "--read-only"],
-      "env": {
-        "CAIDO_URL": "http://127.0.0.1:8080"
-      }
-    }
-  }
-}
-```
-
-The startup banner reports the mode and the reduced tool count. A `CAIDO_MCP_READ_ONLY` value that is not a boolean stops the server instead of starting it with every tool.
-
-### Toolsets
-
-Every MCP client loads the full tool list into the model's context at the start of a session. With all 78 tools that list is about 107 KB (wire JSON). Three options shrink it:
-
-- `--toolsets` (or `CAIDO_MCP_TOOLSETS`) registers only the toolsets you name, comma separated.
-- `--compact` (or `CAIDO_MCP_COMPACT=1`) leaves the output schemas out of the list. Results still carry structured content.
-- `--code-mode` (or `CAIDO_MCP_CODE_MODE=1`) replaces the full tool list with 2 tools (`caido_search` and `caido_execute`) over an isolated QuickJS-NG WASM sandbox.
-
-| Configuration | Tools | Tool list (stdio JSON) |
-|---------------|-------|------------------------|
-| default | 78 | 107.3 KB |
-| `--compact` | 78 | 70.6 KB |
-| `--toolsets core --compact` | 31 | 27.8 KB |
-| `--code-mode` | 2 | 3.4 KB (+ 5.1 KB instructions) |
-
-| Toolset | Tools |
-|---------|-------|
-| `history` | Captured HTTP traffic: list, read, diff, sitemap, body conversion |
-| `replay` | Send requests, replay sessions and collections, session cookie jars |
-| `websocket` | WebSocket history and WebSocket replay |
-| `race` | Race pipelines and the raw-socket race window |
-| `scopes` | List, check, create, change and delete scopes |
-| `findings` | List, create, delete and export findings |
-| `automate` | Automate sessions, entries and task control |
-| `intercept` | Intercept queue and TLS pass-through options |
-| `tamper` | Match & Replace rules |
-| `workflows` | List, run and toggle workflows |
-| `environments` | Environments and their variables |
-| `admin` | Instance, projects, filter presets, hosted files, tasks, plugins |
-| `core` | Shorthand for `history,replay,scopes,findings` |
-
-```json
-{
-  "mcpServers": {
-    "caido": {
-      "command": "caido-mcp-server",
-      "args": ["serve", "--toolsets", "core,websocket", "--compact"],
-      "env": {
-        "CAIDO_URL": "http://127.0.0.1:8080"
-      }
-    }
-  }
-}
-```
-
-Toolsets combine with `--read-only`, `--enforce-scope`, `--plugins`, and `--code-mode`. An unknown toolset name stops the server with the list of valid names. With a toolset selection the server instructions name no specific tool, since which tools exist is then your choice.
-
-### Code Mode
-
-Start the server with `--code-mode` (or `CAIDO_MCP_CODE_MODE=1`) to advertise 2 tools — `caido_search` (ranked TypeScript signatures) and `caido_execute` (sandboxed JavaScript) — instead of the full 78-tool surface. Up-front context drops from ~109 KB to ~8.4 KB (-92%), and multi-step loops, filtering, and decoding stay inside one call instead of flooding the model's context window.
-
-```json
-{
-  "mcpServers": {
-    "caido": {
-      "command": "caido-mcp-server",
-      "args": ["serve", "--code-mode", "--enforce-scope"],
-      "env": {
-        "CAIDO_URL": "http://127.0.0.1:8080"
-      }
-    }
-  }
-}
-```
-
-Scripts run inside a fresh QuickJS-NG WebAssembly runtime (Wazero, pure Go, zero CGO) pinned to an empty read-only WASI directory (no host filesystem, env, exec, or direct network access), calling the inner MCP tools registered with the exact same `--enforce-scope`, `--read-only`, `--toolsets`, and `--plugins` options.
-
-**Built-in sandbox globals:**
-- `caido.*` — every registered tool in both `camelCase` and `snake_case`, plus `caido.readResource(uri)`
-- `util.*` — `base64Encode/Decode`, `urlEncode/Decode`, `hexEncode/Decode`, `sha256`, `jwtDecode`
-- `store.*` — per-server 2 MiB in-memory scratchpad (`get`, `set`, `delete`, `keys`, `clear`; auto-cleared on `selectProject`)
-- `console.log` — captured in output logs
-
-**Operator-only guardrail flags** (env vars `CAIDO_MCP_EXEC_*`; the model cannot raise any ceiling):
-
-| Flag | Default | Purpose |
-|------|---------|---------|
-| `--exec-max-calls` | `50` | Max `caido.*` invocations per script |
-| `--exec-max-requests` | `100` | Weighted outbound HTTP/WS request cap (`requests.length` for batch/race tools) |
-| `--exec-timeout` | `30s` | Hard execution timeout (script `timeoutSec` may only lower it) |
-| `--exec-max-memory-mb` | `64` | Hard QuickJS heap cap inside WASM |
-| `--exec-max-output-bytes` | `32768` | Cap on serialized result + logs |
-| `--exec-audit-log` | *(off)* | Optional JSONL audit log path (summary always logged to `stderr`) |
-
-You can run the same sandboxed scripts from your terminal with `caido-cli exec`:
-
-```bash
-caido-cli exec --search "replay"
-caido-cli exec -c 'const r = await caido.listRequests({ limit: 5 }); return r.requests.map(x => x.path);'
-caido-cli exec sweep.js --enforce-scope --json
-```
-
-### Opt-in plugin backend calls
-
-By default `caido_call_plugin` is not registered. Opt in for specific installed plugin packages or functions with `--plugins` (or `CAIDO_MCP_PLUGINS`):
-
-```bash
-caido-mcp-server serve --plugins quickssrf:createSession,quickssrf:getInteractions
-```
-
-`caido_call_plugin` is enforced against the resolved package `manifestId`, capped at 1 MiB output, blocks HTTP redirects, checks `backend.enabled`, and is always withheld under `--read-only` and `--enforce-scope`.
-
-### Scope enforcement
-
-Start the server with `--enforce-scope` (or set `CAIDO_MCP_ENFORCE_SCOPE=1`) to make the project scope a hard boundary for the agent:
-
-```json
-{
-  "mcpServers": {
-    "caido": {
-      "command": "caido-mcp-server",
-      "args": ["serve", "--enforce-scope"],
-      "env": {
-        "CAIDO_URL": "http://127.0.0.1:8080"
-      }
-    }
-  }
-}
-```
-
-| | |
-|---|---|
-| Refused | A target host outside every scope, for `caido_send_request`, `caido_edit_request`, `caido_batch_send` (per request), `caido_race_pipeline`, `caido_race_window_send` and `caido_ws_connect` |
-| Withheld | `caido_create_scope`, `caido_update_scope`, `caido_delete_scope`, `caido_select_project`, `caido_create_project`, `caido_delete_project`, and `caido_call_plugin`, so the agent cannot move or bypass the boundary |
-| Fails closed | Scopes cannot be read, the project has no scope, or the only scopes have an empty allowlist: nothing is sent |
-| Not covered | Traffic the server does not address itself: forwarding an intercepted browser request, starting an Automate session, running a workflow |
-
-A host is in scope when one scope's allowlist matches it and that scope's denylist does not, the same rule `caido_is_in_scope` reports. Scopes are read on every send, so a change you make in Caido applies to the next request. A refused target is refused before any Replay session is created.
+- [Quick Start](#quick-start)
+- [What It Can Do](#what-it-can-do)
+- [Safety Controls](#safety-controls): [redaction](#revealing-sensitive-headers), [read-only mode](#read-only-mode), [scope enforcement](#scope-enforcement), [plugin calls](#opt-in-plugin-backend-calls)
+- [Managing Context](#managing-context): [toolsets](#toolsets), [Code Mode](#code-mode)
+- [MCP Reference](#mcp-reference): [tools](#mcp-tools), [resources](#mcp-resources), [response details](#response-details)
+- [CLI](#cli)
+- [Architecture](#architecture)
+- [Troubleshooting](#troubleshooting)
+- [Security](#security)
+- [Contributing](#contributing)
 
 ---
 
-## MCP Server
+## Quick Start
 
-### Install
+### 1. Install
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/c0tton-fluff/caido-mcp-server/main/install.sh | bash
@@ -287,11 +89,11 @@ go build -ldflags "-X github.com/c0tton-fluff/caido-mcp-server/v4/internal/build
 
 </details>
 
-### Quick Start
+### 2. Connect to Caido
 
 **Option A: Static access token (recommended)**
 
-This server talks to the **local Caido app's [GraphQL API](https://docs.caido.io/app/concepts/graphql#authentication)**, which authenticates with the **access token from your Caido login session** — *not* a Caido Cloud [Personal Access Token](https://docs.caido.io/dashboard/concepts/pat). A Cloud PAT (prefixed `caido_`) is for the cloud/dashboard API and will **not** authenticate against your local instance.
+This server talks to the **local Caido app's [GraphQL API](https://docs.caido.io/app/concepts/graphql#authentication)**, which authenticates with the **access token from your Caido login session** - *not* a Caido Cloud [Personal Access Token](https://docs.caido.io/dashboard/concepts/pat). A Cloud PAT (prefixed `caido_`) is for the cloud/dashboard API and will **not** authenticate against your local instance.
 
 Grab the access token from the Caido GUI: open developer tools (`CTRL`+`SHIFT`+`I`) and run this in the Console tab:
 
@@ -348,7 +150,7 @@ in both `login` and your MCP config). An existing
 `~/.caido-mcp/token.json` from an earlier version is migrated automatically the first time
 you use it, so upgrading does not require a fresh login.
 
-**3. Use it**
+### 3. Ask your assistant
 
 ```
 "List all POST requests to /api"
@@ -358,7 +160,238 @@ you use it, so upgrading does not require a fresh login.
 "What's in scope?"
 ```
 
-### MCP Tools (78 default, 2 in `--code-mode`)
+---
+
+## What It Can Do
+
+| Category | Capabilities |
+|----------|-------------|
+| **Proxy History** | Search requests with HTTPQL, get full request/response details, diff two responses |
+| **Replay** | Send HTTP requests (raw or a pasted cURL command), get response inline (status, headers, body). Per-session cookie jar auto-persists `Set-Cookie` between calls |
+| **WebSocket** | Browse WS history; open a socket through Caido Replay (0.59+), send frames, long-poll pushed frames (e.g. graphql-ws subscriptions), read WS replay entries and stage/clear message drafts, close |
+| **Code Mode** | Opt-in sandboxed JavaScript execution (`--code-mode` and `caido-cli exec`) over QuickJS-NG WASM: shrinks 78 tools to 2 (`caido_search` + `caido_execute`) and runs loops, filtering, diffs, and JWT/base64 decoding in one call |
+| **Race conditions** | Single-packet, last-byte-sync and sequential runs through Caido Replay Pipelines (0.59+), with a status-code tally per run |
+| **Automate** | Access fuzzing sessions, results, and payloads. Start/pause/resume/cancel tasks |
+| **Findings** | Create, list, delete, and export security findings |
+| **Sitemap** | Browse discovered endpoints |
+| **Scopes** | Full lifecycle: create, rename, delete target scope definitions; check if a host/URL is in scope |
+| **Projects** | Full lifecycle: create, rename, select, delete projects |
+| **Workflows** | List, run, and toggle automation workflows |
+| **Tamper** | List, create, update, toggle, and delete Match & Replace rules in all four GUI modes (update raw, update value, add, remove); dry-run a rule against a raw request before committing it |
+| **Intercept** | Check status, pause/resume, list/forward/drop intercepted requests |
+| **Environments** | Create, select, delete variable environments (tokens, keys) |
+| **Filters** | Create, list, and delete saved HTTPQL filter presets |
+| **Hosted Files** | List payload files served by Caido |
+| **Tasks** | List and cancel running background tasks |
+| **Plugins** | List installed plugin packages with `manifestId` and backend health (`id`, `enabled`, `running`, `error`); opt-in allowlisted backend function calls via `--plugins` |
+| **Instance** | Get Caido version and platform info |
+
+Built for how an agent reads traffic:
+
+- **Response fingerprinting:** Auto-detects content kind (json/html/xml/text/binary) so agents know what they're dealing with
+- **Adaptive body limits:** JSON gets 4KB, HTML 3KB, binary 200B (override with explicit `bodyLimit`)
+- **Response diff:** Repeated identical responses in the same session collapse to a one-line summary, saving tokens
+- **Session cookie jar:** RFC 6265 jar per replay session; `Set-Cookie` from a response is auto-attached to the next `send_request` against the same session
+- **Session reuse:** Single replay session per server lifetime, no sprawl
+- **Token auto-refresh:** Expired OAuth tokens refresh mid-session automatically
+- **Input validation:** Length limits on all string inputs to prevent context flooding
+
+---
+
+## Safety Controls
+
+Credential redaction is on by default. Everything else here is a flag the operator sets when the server starts; the model cannot change it.
+
+- **Credential redaction:** Authorization, Cookie, and API key headers are redacted in tool output by default (including raw request/response dumps and the `caido://requests/{id}` resource); opt out with `CAIDO_ALLOW_SENSITIVE_HEADERS` (see [Revealing sensitive headers](#revealing-sensitive-headers))
+- **Secret environment variables:** Values of `SECRET` variables are redacted in `caido_list_environments`; the same opt-out applies
+- **Read-only mode:** `serve --read-only` registers only the tools that read state, so nothing that sends traffic or changes the project can be called (see [Read-only mode](#read-only-mode))
+- **Scope enforcement:** `serve --enforce-scope` refuses any request, batch, race or WebSocket connection to a host outside the project scope, and withholds the tools that could change the scope (see [Scope enforcement](#scope-enforcement))
+- **Opt-in plugin backend calls:** `serve --plugins quickssrf:createSession,quickssrf:getInteractions` exposes `caido_call_plugin` strictly for operator-allowlisted plugins/functions (off by default, always withheld under `--read-only` and `--enforce-scope`)
+- **Tool annotations:** Every tool declares `readOnlyHint`/`destructiveHint`/`idempotentHint`/`openWorldHint` so MCP clients can distinguish read-only, destructive, and external-network tools
+
+### Revealing sensitive headers
+
+By default, sensitive headers (`Authorization`, `Cookie`, `Set-Cookie`, `Proxy-Authorization`, `X-Api-Key`, `X-Auth-Token`, `X-CSRF-Token`, `X-XSRF-Token`, `X-Amz-Security-Token`, `X-Access-Token`, `X-Session-Token`, `Private-Token`, `Api-Key`, `X-Secret-Key`, `X-Functions-Key`) are replaced with `[REDACTED]` in tool output (and CLI output) to avoid leaking credentials into the model context. On an authorized engagement where you need the real values - to analyze or replay a captured authenticated request, or to produce a working `caido_export_curl` PoC - set `CAIDO_ALLOW_SENSITIVE_HEADERS` to a truthy value (`1`, `true`):
+
+```json
+{
+  "mcpServers": {
+    "caido": {
+      "command": "caido-mcp-server",
+      "args": ["serve"],
+      "env": {
+        "CAIDO_URL": "http://127.0.0.1:8080",
+        "CAIDO_ALLOW_SENSITIVE_HEADERS": "true"
+      }
+    }
+  }
+}
+```
+
+When enabled, real credential values flow through tool output to the model; leave it unset to keep redaction. The same toggle reveals the values of `SECRET` environment variables in `caido_list_environments`. It does not affect the session cookie jar, which only ever reports cookie names and metadata, never values.
+
+### Read-only mode
+
+Start the server with `--read-only` (or set `CAIDO_MCP_READ_ONLY=1`) to expose only the tools annotated read-only. Tools that send traffic or change the Caido project are not registered at all, so a client cannot call them even by name. Use it to let an agent review captured traffic without the ability to touch a target or the project.
+
+```json
+{
+  "mcpServers": {
+    "caido-readonly": {
+      "command": "caido-mcp-server",
+      "args": ["serve", "--read-only"],
+      "env": {
+        "CAIDO_URL": "http://127.0.0.1:8080"
+      }
+    }
+  }
+}
+```
+
+The startup banner reports the mode and the reduced tool count. A `CAIDO_MCP_READ_ONLY` value that is not a boolean stops the server instead of starting it with every tool.
+
+### Scope enforcement
+
+Start the server with `--enforce-scope` (or set `CAIDO_MCP_ENFORCE_SCOPE=1`) to make the project scope a hard boundary for the agent:
+
+```json
+{
+  "mcpServers": {
+    "caido": {
+      "command": "caido-mcp-server",
+      "args": ["serve", "--enforce-scope"],
+      "env": {
+        "CAIDO_URL": "http://127.0.0.1:8080"
+      }
+    }
+  }
+}
+```
+
+| | |
+|---|---|
+| Refused | A target host outside every scope, for `caido_send_request`, `caido_edit_request`, `caido_batch_send` (per request), `caido_race_pipeline`, `caido_race_window_send` and `caido_ws_connect` |
+| Withheld | `caido_create_scope`, `caido_update_scope`, `caido_delete_scope`, `caido_select_project`, `caido_create_project`, `caido_delete_project`, and `caido_call_plugin`, so the agent cannot move or bypass the boundary |
+| Fails closed | Scopes cannot be read, the project has no scope, or the only scopes have an empty allowlist: nothing is sent |
+| Not covered | Traffic the server does not address itself: forwarding an intercepted browser request, starting an Automate session, running a workflow |
+
+A host is in scope when one scope's allowlist matches it and that scope's denylist does not, the same rule `caido_is_in_scope` reports. Scopes are read on every send, so a change you make in Caido applies to the next request. A refused target is refused before any Replay session is created.
+
+### Opt-in plugin backend calls
+
+By default `caido_call_plugin` is not registered. Opt in for specific installed plugin packages or functions with `--plugins` (or `CAIDO_MCP_PLUGINS`):
+
+```bash
+caido-mcp-server serve --plugins quickssrf:createSession,quickssrf:getInteractions
+```
+
+`caido_call_plugin` is enforced against the resolved package `manifestId`, capped at 1 MiB output, blocks HTTP redirects, checks `backend.enabled`, and is always withheld under `--read-only` and `--enforce-scope`.
+
+---
+
+## Managing Context
+
+`serve --toolsets core --compact` cuts the advertised tool list to ~27.8 KB, and opt-in `serve --code-mode` replaces all 78 tools with 2 tools (`caido_search` + `caido_execute`, 3.4 KB tool list) over a QuickJS-NG WASM sandbox (see [Toolsets](#toolsets) and [Code Mode](#code-mode)).
+
+### Toolsets
+
+Every MCP client loads the full tool list into the model's context at the start of a session. With all 78 tools that list is about 107 KB (wire JSON). Three options shrink it:
+
+- `--toolsets` (or `CAIDO_MCP_TOOLSETS`) registers only the toolsets you name, comma separated.
+- `--compact` (or `CAIDO_MCP_COMPACT=1`) leaves the output schemas out of the list. Results still carry structured content.
+- `--code-mode` (or `CAIDO_MCP_CODE_MODE=1`) replaces the full tool list with 2 tools (`caido_search` and `caido_execute`) over an isolated QuickJS-NG WASM sandbox.
+
+| Configuration | Tools | Tool list (stdio JSON) |
+|---------------|-------|------------------------|
+| default | 78 | 107.3 KB |
+| `--compact` | 78 | 70.6 KB |
+| `--toolsets core --compact` | 31 | 27.8 KB |
+| `--code-mode` | 2 | 3.4 KB (+ 5.1 KB instructions) |
+
+| Toolset | Tools |
+|---------|-------|
+| `history` | Captured HTTP traffic: list, read, diff, sitemap, body conversion |
+| `replay` | Send requests, replay sessions and collections, session cookie jars |
+| `websocket` | WebSocket history and WebSocket replay |
+| `race` | Race pipelines and the raw-socket race window |
+| `scopes` | List, check, create, change and delete scopes |
+| `findings` | List, create, delete and export findings |
+| `automate` | Automate sessions, entries and task control |
+| `intercept` | Intercept queue and TLS pass-through options |
+| `tamper` | Match & Replace rules |
+| `workflows` | List, run and toggle workflows |
+| `environments` | Environments and their variables |
+| `admin` | Instance, projects, filter presets, hosted files, tasks, plugins |
+| `core` | Shorthand for `history,replay,scopes,findings` |
+
+```json
+{
+  "mcpServers": {
+    "caido": {
+      "command": "caido-mcp-server",
+      "args": ["serve", "--toolsets", "core,websocket", "--compact"],
+      "env": {
+        "CAIDO_URL": "http://127.0.0.1:8080"
+      }
+    }
+  }
+}
+```
+
+Toolsets combine with `--read-only`, `--enforce-scope`, `--plugins`, and `--code-mode`. An unknown toolset name stops the server with the list of valid names. With a toolset selection the server instructions name no specific tool, since which tools exist is then your choice.
+
+### Code Mode
+
+Start the server with `--code-mode` (or `CAIDO_MCP_CODE_MODE=1`) to advertise 2 tools - `caido_search` (ranked TypeScript signatures) and `caido_execute` (sandboxed JavaScript) - instead of the full 78-tool surface. Up-front context drops from ~109 KB to ~8.4 KB (-92%), and multi-step loops, filtering, and decoding stay inside one call instead of flooding the model's context window.
+
+```json
+{
+  "mcpServers": {
+    "caido": {
+      "command": "caido-mcp-server",
+      "args": ["serve", "--code-mode", "--enforce-scope"],
+      "env": {
+        "CAIDO_URL": "http://127.0.0.1:8080"
+      }
+    }
+  }
+}
+```
+
+Scripts run inside a fresh QuickJS-NG WebAssembly runtime (Wazero, pure Go, zero CGO) pinned to an empty read-only WASI directory (no host filesystem, env, exec, or direct network access), calling the inner MCP tools registered with the exact same `--enforce-scope`, `--read-only`, `--toolsets`, and `--plugins` options.
+
+**Built-in sandbox globals:**
+- `caido.*` - every registered tool in both `camelCase` and `snake_case`, plus `caido.readResource(uri)`
+- `util.*` - `base64Encode/Decode`, `urlEncode/Decode`, `hexEncode/Decode`, `sha256`, `jwtDecode`
+- `store.*` - per-server 2 MiB in-memory scratchpad (`get`, `set`, `delete`, `keys`, `clear`; auto-cleared on `selectProject`)
+- `console.log` - captured in output logs
+
+**Operator-only guardrail flags** (env vars `CAIDO_MCP_EXEC_*`; the model cannot raise any ceiling):
+
+| Flag | Default | Purpose |
+|------|---------|---------|
+| `--exec-max-calls` | `50` | Max `caido.*` invocations per script |
+| `--exec-max-requests` | `100` | Weighted outbound HTTP/WS request cap (`requests.length` for batch/race tools) |
+| `--exec-timeout` | `30s` | Hard execution timeout (script `timeoutSec` may only lower it) |
+| `--exec-max-memory-mb` | `64` | Hard QuickJS heap cap inside WASM |
+| `--exec-max-output-bytes` | `32768` | Cap on serialized result + logs |
+| `--exec-audit-log` | *(off)* | Optional JSONL audit log path (summary always logged to `stderr`) |
+
+You can run the same sandboxed scripts from your terminal with `caido-cli exec`:
+
+```bash
+caido-cli exec --search "replay"
+caido-cli exec -c 'const r = await caido.listRequests({ limit: 5 }); return r.requests.map(x => x.path);'
+caido-cli exec sweep.js --enforce-scope --json
+```
+
+---
+
+## MCP Reference
+
+### MCP Tools
+
+78 tools are registered by default. `--code-mode` replaces them with 2.
 
 | Tool | Description |
 |------|-------------|
@@ -449,7 +482,7 @@ you use it, so upgrading does not require a fresh login.
 | `caido_execute` | `--code-mode` | Execute a sandboxed JS script against the inner Caido tools with `util.*` and `store.*` |
 | `caido_call_plugin` | `--plugins` | Call an operator-allowlisted plugin backend function (withheld under `--read-only` / `--enforce-scope`) |
 
-### MCP Resources (6)
+### MCP Resources
 
 Read-only data exposed via the MCP resources protocol. Agents can read these without consuming tool calls.
 
@@ -461,6 +494,26 @@ Read-only data exposed via the MCP resources protocol. Agents can read these wit
 | `caido://findings` | Security finding summaries (up to 100) |
 | `caido://scopes` | All target scopes with their allow/deny rules |
 | `caido://project` | Current project, instance version, and connection status |
+
+### Response details
+
+#### Session cookie jar
+
+The `caido_send_request` tool maintains an in-memory `http.CookieJar` per replay session. Cookies set via `Set-Cookie` in any response are stored and auto-injected into subsequent requests targeting the same RFC 6265 domain/path. Pass `useCookieJar: false` to a single call to disable injection (useful for session-fixation testing or to verify auth gates). Use `caido_clear_session_cookies` to wipe a session jar between test runs and `caido_get_session_cookies` to introspect what is stored (cookie values are not returned, only metadata).
+
+The output of `caido_send_request` includes a `cookieJar` block with `injectedCookies` (names sent on this call) and `storedCookies` (names captured from `Set-Cookie`), so the LLM can verify the chain stayed authenticated.
+
+#### Response fingerprinting
+
+Every `caido_send_request` / `caido_batch_send` response includes a compact fingerprint so an agent can reason about a response without the full body:
+
+- `title` - HTML `<title>`, if present
+- `redirectTarget` - Location target on a 3xx
+- `setCookies` - names set via `Set-Cookie` (values are never included)
+- `wordCount` - body word count, for size/diff comparison
+- `notableHeaders` - non-standard response headers (`Server`, `X-Powered-By`, custom `X-*`). App and flag signal often hides here - check these on every response, including 4xx/5xx.
+
+The fingerprint stays populated even when `includeBody: false`.
 
 <details>
 <summary>Parameter reference</summary>
@@ -820,7 +873,7 @@ go build -o caido-cli ./cmd/caido-cli
 
 ### Usage
 
-Requires authentication — either set `CAIDO_ACCESS_TOKEN` (same static access token the MCP server accepts; legacy `CAIDO_PAT` is also accepted) or run `caido-mcp-server login` first to store an OAuth token. Sensitive headers in CLI output are redacted by default; set `CAIDO_ALLOW_SENSITIVE_HEADERS=true` to reveal them.
+Requires authentication - either set `CAIDO_ACCESS_TOKEN` (same static access token the MCP server accepts; legacy `CAIDO_PAT` is also accepted) or run `caido-mcp-server login` first to store an OAuth token. Sensitive headers in CLI output are redacted by default; set `CAIDO_ALLOW_SENSITIVE_HEADERS=true` to reveal them.
 
 ```bash
 # Check connection and auth
@@ -911,7 +964,7 @@ The `cmd/` directory names match the installed binary names so `go install .../c
 
 | Error | Fix |
 |-------|-----|
-| `Invalid token` | `CAIDO_ACCESS_TOKEN` must be the local Caido **access token** (not a Cloud PAT) — re-grab it from the GUI console, or run `caido-mcp-server login` again |
+| `Invalid token` | `CAIDO_ACCESS_TOKEN` must be the local Caido **access token** (not a Cloud PAT) - re-grab it from the GUI console, or run `caido-mcp-server login` again |
 | `token expired, no refresh token` | The static access token expires after ~7 days; re-grab it into `CAIDO_ACCESS_TOKEN`, or use `caido-mcp-server login` (OAuth auto-refreshes) |
 | `poll failed: timed out` | Target server slow; use `get_replay_entry` with the returned `entryId` |
 | `no authentication token found` | Set `CAIDO_ACCESS_TOKEN` env var or run `caido-mcp-server login` before `serve` |
@@ -922,7 +975,7 @@ MCP server logs: `~/.cache/claude-cli-nodejs/*/mcp-logs-caido/`
 
 ## Security
 
-Sensitive HTTP headers (Authorization, Cookie, Set-Cookie, CSRF/session tokens, API keys) are redacted everywhere output leaves the server — structured tool output, raw HTTP and WebSocket handshake dumps, replay entries, fuzz templates, and the `caido://requests/{id}` resource all pass through a single redaction choke-point to prevent credential leakage to LLM context. On an authorized engagement you can opt out with `CAIDO_ALLOW_SENSITIVE_HEADERS` (see [Revealing sensitive headers](#revealing-sensitive-headers)). All string inputs are length-validated server-side, and request batch sizes are capped.
+Sensitive HTTP headers (Authorization, Cookie, Set-Cookie, CSRF/session tokens, API keys) are redacted everywhere output leaves the server - structured tool output, raw HTTP and WebSocket handshake dumps, replay entries, fuzz templates, and the `caido://requests/{id}` resource all pass through a single redaction choke-point to prevent credential leakage to LLM context. On an authorized engagement you can opt out with `CAIDO_ALLOW_SENSITIVE_HEADERS` (see [Revealing sensitive headers](#revealing-sensitive-headers)). All string inputs are length-validated server-side, and request batch sizes are capped.
 
 Opt-in `--code-mode` executes scripts in a fresh QuickJS-NG WebAssembly sandbox (Wazero) mounted on an empty `0500` WASI directory with operator-only call, weighted outbound-request, memory, timeout, and output caps, inheriting `--enforce-scope`, `--read-only`, `--toolsets`, and `--plugins`. Opt-in `--plugins` enforces an operator allowlist against the resolved package `manifestId` and is always withheld under `--enforce-scope` and `--read-only`. Release installs via `install.sh` verify SHA-256 checksums against `sha256sums.txt` before replacing binaries.
 
@@ -937,7 +990,7 @@ To report a security issue, open a GitHub issue or contact the maintainer direct
 1. Fork the repo
 2. Create a feature branch
 3. `go build ./...` and `go test ./... -race`
-4. Open a PR (CI runs build, test, vet, staticcheck)
+4. Open a PR (CI runs lint, race tests and a vulnerability check)
 
 ### Local pre-push gate
 

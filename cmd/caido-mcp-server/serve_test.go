@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/c0tton-fluff/caido-mcp-server/v4/internal/auth"
+	"github.com/c0tton-fluff/caido-mcp-server/v4/internal/codemode"
 	"github.com/c0tton-fluff/caido-mcp-server/v4/internal/tools"
 	caido "github.com/caido-community/sdk-go"
 	"github.com/spf13/cobra"
@@ -26,6 +27,13 @@ func newTestServeCmd() *cobra.Command {
 	cmd.Flags().StringSlice("toolsets", nil, "")
 	cmd.Flags().Bool("compact", false, "")
 	cmd.Flags().StringSlice("plugins", nil, "")
+	cmd.Flags().Bool("code-mode", false, "")
+	cmd.Flags().Int("exec-max-calls", 0, "")
+	cmd.Flags().Int("exec-max-requests", 0, "")
+	cmd.Flags().Duration("exec-timeout", 0, "")
+	cmd.Flags().Int("exec-max-memory-mb", 0, "")
+	cmd.Flags().Int("exec-max-output-bytes", 0, "")
+	cmd.Flags().String("exec-audit-log", "", "")
 	return cmd
 }
 
@@ -164,6 +172,53 @@ func TestBoolOption_ErrorMentionsEnvVar(t *testing.T) {
 	if !strings.Contains(err.Error(), "CAIDO_MCP_READ_ONLY") {
 		t.Errorf("err = %q, want env var name in error", err.Error())
 	}
+}
+
+func TestCodeModeOptions(t *testing.T) {
+	t.Run("defaults", func(t *testing.T) {
+		for _, k := range []string{
+			"CAIDO_MCP_CODE_MODE", "CAIDO_MCP_EXEC_MAX_CALLS",
+			"CAIDO_MCP_EXEC_MAX_REQUESTS", "CAIDO_MCP_EXEC_TIMEOUT",
+			"CAIDO_MCP_EXEC_MAX_MEMORY_MB", "CAIDO_MCP_EXEC_MAX_OUTPUT_BYTES",
+			"CAIDO_MCP_EXEC_AUDIT_LOG",
+		} {
+			t.Setenv(k, "")
+		}
+		on, cfg, err := codeModeOptions(newTestServeCmd())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if on || cfg != codemode.DefaultConfig() {
+			t.Fatalf("got (%v, %+v), want (false, %+v)", on, cfg, codemode.DefaultConfig())
+		}
+	})
+
+	t.Run("env vars", func(t *testing.T) {
+		t.Setenv("CAIDO_MCP_CODE_MODE", "1")
+		t.Setenv("CAIDO_MCP_EXEC_MAX_CALLS", "25")
+		t.Setenv("CAIDO_MCP_EXEC_MAX_REQUESTS", "40")
+		t.Setenv("CAIDO_MCP_EXEC_TIMEOUT", "15s")
+		t.Setenv("CAIDO_MCP_EXEC_MAX_MEMORY_MB", "32")
+		t.Setenv("CAIDO_MCP_EXEC_MAX_OUTPUT_BYTES", "16384")
+		t.Setenv("CAIDO_MCP_EXEC_AUDIT_LOG", "/tmp/audit.jsonl")
+
+		on, cfg, err := codeModeOptions(newTestServeCmd())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !on || cfg.MaxCalls != 25 || cfg.MaxRequests != 40 ||
+			cfg.Timeout != 15*time.Second || cfg.MaxMemoryMB != 32 ||
+			cfg.MaxOutputBytes != 16384 || cfg.AuditLogPath != "/tmp/audit.jsonl" {
+			t.Fatalf("unexpected config: on=%v cfg=%+v", on, cfg)
+		}
+	})
+
+	t.Run("invalid boolean fails closed", func(t *testing.T) {
+		t.Setenv("CAIDO_MCP_CODE_MODE", "maybe")
+		if _, _, err := codeModeOptions(newTestServeCmd()); err == nil {
+			t.Fatal("expected error for invalid CAIDO_MCP_CODE_MODE")
+		}
+	})
 }
 
 func TestStaticTokenIntegration(t *testing.T) {

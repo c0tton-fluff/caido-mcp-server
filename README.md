@@ -33,7 +33,8 @@ Both share the same auth token, the same Go SDK, and the same codebase.
 |----------|-------------|
 | **Proxy History** | Search requests with HTTPQL, get full request/response details, diff two responses |
 | **Replay** | Send HTTP requests (raw or a pasted cURL command), get response inline (status, headers, body). Per-session cookie jar auto-persists `Set-Cookie` between calls |
-| **WebSocket** | Browse WS history; open a socket through Caido Replay (0.59+), send frames, long-poll pushed frames (e.g. graphql-ws subscriptions), close |
+| **WebSocket** | Browse WS history; open a socket through Caido Replay (0.59+), send frames, long-poll pushed frames (e.g. graphql-ws subscriptions), read WS replay entries and stage/clear message drafts, close |
+| **Code Mode** | Opt-in sandboxed JavaScript execution (`--code-mode` and `caido-cli exec`) over QuickJS-NG WASM: shrinks 78 tools to 2 (`caido_search` + `caido_execute`) and runs loops, filtering, diffs, and JWT/base64 decoding in one call |
 | **Race conditions** | Single-packet, last-byte-sync and sequential runs through Caido Replay Pipelines (0.59+), with a status-code tally per run |
 | **Automate** | Access fuzzing sessions, results, and payloads. Start/pause/resume/cancel tasks |
 | **Findings** | Create, list, delete, and export security findings |
@@ -47,7 +48,7 @@ Both share the same auth token, the same Go SDK, and the same codebase.
 | **Filters** | Create, list, and delete saved HTTPQL filter presets |
 | **Hosted Files** | List payload files served by Caido |
 | **Tasks** | List and cancel running background tasks |
-| **Plugins** | List installed plugin packages |
+| **Plugins** | List installed plugin packages with `manifestId` and backend health (`id`, `enabled`, `running`, `error`); opt-in allowlisted backend function calls via `--plugins` |
 | **Instance** | Get Caido version and platform info |
 
 **Built-in security and performance:**
@@ -175,21 +176,40 @@ Toolsets combine with `--read-only`, `--enforce-scope`, `--plugins`, and `--code
 
 ### Code Mode
 
-Start the server with `--code-mode` (or `CAIDO_MCP_CODE_MODE=1`) to advertise 2 tools — `caido_search` (ranked TypeScript signatures) and `caido_execute` (sandboxed JavaScript) — instead of the full 78-tool surface. Scripts run inside a fresh QuickJS-NG WebAssembly runtime (Wazero, pure Go, zero CGO) pinned to an empty read-only WASI directory (no host filesystem, env, exec, or direct network access), calling the inner MCP tools registered with the exact same `--enforce-scope`, `--read-only`, `--toolsets`, and `--plugins` options.
+Start the server with `--code-mode` (or `CAIDO_MCP_CODE_MODE=1`) to advertise 2 tools — `caido_search` (ranked TypeScript signatures) and `caido_execute` (sandboxed JavaScript) — instead of the full 78-tool surface. Up-front context drops from ~109 KB to ~8.4 KB (-92%), and multi-step loops, filtering, and decoding stay inside one call instead of flooding the model's context window.
 
-Built-in sandbox globals:
+```json
+{
+  "mcpServers": {
+    "caido": {
+      "command": "caido-mcp-server",
+      "args": ["serve", "--code-mode", "--enforce-scope"],
+      "env": {
+        "CAIDO_URL": "http://127.0.0.1:8080"
+      }
+    }
+  }
+}
+```
+
+Scripts run inside a fresh QuickJS-NG WebAssembly runtime (Wazero, pure Go, zero CGO) pinned to an empty read-only WASI directory (no host filesystem, env, exec, or direct network access), calling the inner MCP tools registered with the exact same `--enforce-scope`, `--read-only`, `--toolsets`, and `--plugins` options.
+
+**Built-in sandbox globals:**
 - `caido.*` — every registered tool in both `camelCase` and `snake_case`, plus `caido.readResource(uri)`
 - `util.*` — `base64Encode/Decode`, `urlEncode/Decode`, `hexEncode/Decode`, `sha256`, `jwtDecode`
 - `store.*` — per-server 2 MiB in-memory scratchpad (`get`, `set`, `delete`, `keys`, `clear`; auto-cleared on `selectProject`)
 - `console.log` — captured in output logs
 
-Operator-only guardrail flags (env vars `CAIDO_MCP_EXEC_*`; the model cannot raise any ceiling):
-- `--exec-max-calls` (default `50`) — max `caido.*` invocations per script
-- `--exec-max-requests` (default `100`) — weighted outbound HTTP/WS request cap (`requests.length` for batch/race tools)
-- `--exec-timeout` (default `30s`) — hard execution timeout
-- `--exec-max-memory-mb` (default `64`) — hard QuickJS heap cap inside WASM
-- `--exec-max-output-bytes` (default `32768`) — cap on serialized result + logs
-- `--exec-audit-log` — optional JSONL audit log path
+**Operator-only guardrail flags** (env vars `CAIDO_MCP_EXEC_*`; the model cannot raise any ceiling):
+
+| Flag | Default | Purpose |
+|------|---------|---------|
+| `--exec-max-calls` | `50` | Max `caido.*` invocations per script |
+| `--exec-max-requests` | `100` | Weighted outbound HTTP/WS request cap (`requests.length` for batch/race tools) |
+| `--exec-timeout` | `30s` | Hard execution timeout (script `timeoutSec` may only lower it) |
+| `--exec-max-memory-mb` | `64` | Hard QuickJS heap cap inside WASM |
+| `--exec-max-output-bytes` | `32768` | Cap on serialized result + logs |
+| `--exec-audit-log` | *(off)* | Optional JSONL audit log path (summary always logged to `stderr`) |
 
 You can run the same sandboxed scripts from your terminal with `caido-cli exec`:
 
@@ -230,7 +250,7 @@ Start the server with `--enforce-scope` (or set `CAIDO_MCP_ENFORCE_SCOPE=1`) to 
 | | |
 |---|---|
 | Refused | A target host outside every scope, for `caido_send_request`, `caido_edit_request`, `caido_batch_send` (per request), `caido_race_pipeline`, `caido_race_window_send` and `caido_ws_connect` |
-| Withheld | `caido_create_scope`, `caido_update_scope`, `caido_delete_scope`, `caido_select_project`, `caido_create_project`, `caido_delete_project`, so the agent cannot move the boundary |
+| Withheld | `caido_create_scope`, `caido_update_scope`, `caido_delete_scope`, `caido_select_project`, `caido_create_project`, `caido_delete_project`, and `caido_call_plugin`, so the agent cannot move or bypass the boundary |
 | Fails closed | Scopes cannot be read, the project has no scope, or the only scopes have an empty allowlist: nothing is sent |
 | Not covered | Traffic the server does not address itself: forwarding an intercepted browser request, starting an Automate session, running a workflow |
 
@@ -338,7 +358,7 @@ you use it, so upgrading does not require a fresh login.
 "What's in scope?"
 ```
 
-### MCP Tools (76)
+### MCP Tools (78 default, 2 in `--code-mode`)
 
 | Tool | Description |
 |------|-------------|
@@ -354,7 +374,7 @@ you use it, so upgrading does not require a fresh login.
 | `caido_delete_replay_sessions` | Bulk delete replay sessions by ID |
 | `caido_move_replay_session` | Move a session to a different collection |
 | `caido_rename_replay_session` | Rename a replay session (tab title) |
-| `caido_get_replay_entry` | Get replay entry with response. 2KB body limit default; binary bodies come back as base64 |
+| `caido_get_replay_entry` | Get HTTP or WebSocket replay entry (redacted request/handshake, response, WS draft and recorded frames). 2KB body limit default; binary bodies come back as base64 |
 | `caido_clear_session_cookies` | Wipe the in-memory cookie jar for a replay session |
 | `caido_get_session_cookies` | List metadata for cookies stored in a session jar matching a URL (values not returned) |
 | `caido_list_replay_collections` | List replay session collections |
@@ -407,17 +427,27 @@ you use it, so upgrading does not require a fresh login.
 | `caido_list_hosted_files` | List hosted payload files |
 | `caido_list_tasks` | List running background tasks |
 | `caido_cancel_task` | Cancel a running task by ID |
-| `caido_list_plugins` | List installed plugin packages |
+| `caido_list_plugins` | List installed plugin packages with `manifestId` and backend state (`id`, `enabled`, `running`, `error`) |
 | `caido_list_ws_streams` | List WebSocket streams (connections) from the WebSocket tab |
 | `caido_list_ws_messages` | List WebSocket frames for a stream (direction/format/decoded body) |
 | `caido_ws_connect` | Open a WebSocket through a WS Replay session (url + headers/subprotocols, raw, or a history request); logged in history (Caido 0.59+) |
 | `caido_ws_send` | Send frames in order on a session's open WebSocket |
 | `caido_ws_read` | Long-poll a session's WebSocket for new (pushed) frames, with until/skip rules and a resume cursor |
 | `caido_ws_close` | Close a session's open WebSocket |
+| `caido_set_ws_message_draft` | Stage a pending text or base64 message draft on a WebSocket replay entry (Caido 0.59+) |
+| `caido_clear_ws_message_draft` | Remove the pending message draft from a WebSocket replay entry (Caido 0.59+) |
 | `caido_convert_body` | Convert a request body between JSON, form-urlencoded, XML, and multipart |
 | `caido_race_pipeline` | Race requests through a Caido Replay Pipeline (single-packet, last-byte or sequential; Caido 0.59+); logged in history |
 | `caido_race_window_send` | Fire raw HTTP/1.1 requests with synchronized last-byte send for race-condition testing (bypasses Caido proxy) |
 | `caido_passthrough_options` | Read or update pass-through options (tunnel without recording; keep history to in-scope only; Caido 0.59+) |
+
+**Opt-in MCP Tools** (not registered by default):
+
+| Tool | Flag | Description |
+|------|------|-------------|
+| `caido_search` | `--code-mode` | Search registered `caido.*` methods and return compact TypeScript signatures |
+| `caido_execute` | `--code-mode` | Execute a sandboxed JS script against the inner Caido tools with `util.*` and `store.*` |
+| `caido_call_plugin` | `--plugins` | Call an operator-allowlisted plugin backend function (withheld under `--read-only` / `--enforce-scope`) |
 
 ### MCP Resources (6)
 
@@ -542,9 +572,23 @@ Drive a WebSocket (e.g. a graphql-ws subscription) through Caido: the socket is 
 | Parameter | Type | Description |
 |-----------|------|-------------|
 | `id` | string | Replay entry ID (required) |
+| `sessionKind` | string | `auto` (default; tries HTTP then WS), `HTTP`, or `WS` |
 | `bodyOffset` | int | Byte offset |
-| `bodyLimit` | int | Byte limit (default 2000) |
+| `bodyLimit` | int | Byte limit (default 2000; WS frames capped at 65536) |
 | `bodyEncoding` | string | `auto` (default), `text` or `base64`, as for `caido_get_request` |
+| `messageLimit` | int | Recorded WS frames to return (default 20, max 100; use `streamId` with `caido_list_ws_messages` to page further) |
+
+#### caido_set_ws_message_draft / caido_clear_ws_message_draft
+
+| Tool | Parameter | Type | Description |
+|------|-----------|------|-------------|
+| `caido_set_ws_message_draft` | `id` | string | WebSocket replay entry ID (required) |
+| | `payload` | string | Frame payload: text, or base64 when `payloadEncoding:"base64"` (required) |
+| | `payloadEncoding` | string | `text` (default) or `base64` |
+| | `direction` | string | `SERVER` (default, masked client frame) or `CLIENT` (unmasked) |
+| | `format` | string | `TEXT` (default), `BINARY`, `PING`, `PONG`, or `CLOSE` |
+| | `serverTimeoutMs` | int | Server wait per message in ms (default 5000, max 120000) |
+| `caido_clear_ws_message_draft` | `id` | string | WebSocket replay entry ID (required) |
 
 #### caido_get_automate_entry
 
@@ -805,6 +849,11 @@ caido-cli history -f 'req.host.eq:"target.com"' -n 20
 # Get full request/response details
 caido-cli request 12345
 
+# Run sandboxed JS scripts against Caido (Code Mode on the CLI)
+caido-cli exec --search "replay"
+caido-cli exec -c 'const r = await caido.listRequests({ limit: 5 }); return r.requests.map(x => x.path);'
+caido-cli exec sweep.js --enforce-scope --json
+
 # Encode/decode
 caido-cli encode base64 "hello world"
 caido-cli decode url "%3Cscript%3E"
@@ -819,6 +868,7 @@ caido-cli encode hex "test"
 | `send METHOD URL` | Send structured HTTP request via Replay API |
 | `raw` | Send raw HTTP request (argument, file with `-f`, or stdin with `-`) |
 | `batch MODE` | Parallel requests via Replay: `sweep` (N tokens), `fuzz` (N values), `ep` (N URLs), `file` (JSON spec) |
+| `exec [FILE \| -]` | Run a sandboxed JS script (`-c`, file, or `-` stdin) against all Caido tools, or `--search` API signatures offline |
 | `history` | List proxy history with HTTPQL filtering |
 | `request ID` | Get full request/response by ID |
 | `encode TYPE VALUE` | Encode value (`url`, `base64`, `hex`) |
@@ -841,13 +891,16 @@ caido-mcp-server/
     caido-mcp-server/   MCP server (stdio transport)
     caido-cli/          Standalone CLI
   internal/
-    auth/         OAuth device flow, static access token (CAIDO_ACCESS_TOKEN), token store, auto-refresh
+    auth/         OAuth device flow, static access token (CAIDO_ACCESS_TOKEN), token store, serialized auto-refresh
     buildinfo/    Version resolution (ldflag or go-install module version)
-    httputil/     HTTP parsing, fingerprinting, response diff, CRLF normalization
-    replay/       Replay session management, cookie jar, response polling
-    resources/    MCP read-only resources (requests, sessions, sitemap, findings)
+    codemode/     QuickJS-NG WASM sandbox (Wazero), TypeScript API search, operator guardrails, util.*/store.*
+    httputil/     HTTP parsing, credential redaction, fingerprinting, response diff, CRLF normalization
+    raceattack/   Raw-socket synchronized last-byte race engine
+    replay/       Replay session management, WS replay, cookie jar, response polling
+    resources/    MCP read-only resources (requests, sessions, sitemap, findings, scopes, project)
+    scope/        Host/URL allowlist/denylist scope matching
     tools/        MCP tool definitions (one file per tool)
-    testutil/     Mock GraphQL server, MCP test helpers, fixtures
+    testutil/     Mock GraphQL + plugin server, vendored schema validation, MCP test helpers
 ```
 
 The `cmd/` directory names match the installed binary names so `go install .../cmd/caido-mcp-server@latest` produces a correctly-named binary. Both commands share `internal/` packages. The project uses [caido-community/sdk-go](https://github.com/caido-community/sdk-go) for all GraphQL communication with Caido.
@@ -869,9 +922,11 @@ MCP server logs: `~/.cache/claude-cli-nodejs/*/mcp-logs-caido/`
 
 ## Security
 
-Sensitive HTTP headers (Authorization, Cookie, Set-Cookie, API keys) are redacted everywhere output leaves the server - structured tool output, raw request/response dumps, fuzz templates, and the `caido://requests/{id}` resource all pass through a single redaction choke-point to prevent credential leakage to LLM context. On an authorized engagement you can opt out with `CAIDO_ALLOW_SENSITIVE_HEADERS` (see [Revealing sensitive headers](#revealing-sensitive-headers)). All string inputs are length-validated server-side, and request batch sizes are capped.
+Sensitive HTTP headers (Authorization, Cookie, Set-Cookie, CSRF/session tokens, API keys) are redacted everywhere output leaves the server — structured tool output, raw HTTP and WebSocket handshake dumps, replay entries, fuzz templates, and the `caido://requests/{id}` resource all pass through a single redaction choke-point to prevent credential leakage to LLM context. On an authorized engagement you can opt out with `CAIDO_ALLOW_SENSITIVE_HEADERS` (see [Revealing sensitive headers](#revealing-sensitive-headers)). All string inputs are length-validated server-side, and request batch sizes are capped.
 
-Access tokens (via `CAIDO_ACCESS_TOKEN`) and OAuth tokens are stored with 0600 permissions and never appear in process arguments or log output.
+Opt-in `--code-mode` executes scripts in a fresh QuickJS-NG WebAssembly sandbox (Wazero) mounted on an empty `0500` WASI directory with operator-only call, weighted outbound-request, memory, timeout, and output caps, inheriting `--enforce-scope`, `--read-only`, `--toolsets`, and `--plugins`. Opt-in `--plugins` enforces an operator allowlist against the resolved package `manifestId` and is always withheld under `--enforce-scope` and `--read-only`. Release installs via `install.sh` verify SHA-256 checksums against `sha256sums.txt` before replacing binaries.
+
+Access tokens (via `CAIDO_ACCESS_TOKEN`) and OAuth tokens are stored atomically with `0600` permissions and never appear in process arguments or log output.
 
 To report a security issue, open a GitHub issue or contact the maintainer directly.
 

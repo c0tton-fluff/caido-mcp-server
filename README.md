@@ -22,8 +22,8 @@
 
 Two ways to interact with your Caido proxy:
 
-- **MCP Server** - expose 76 tools and 6 read-only resources to AI assistants (Claude Code, Cursor, etc.) via the Model Context Protocol
-- **CLI** - standalone terminal client for pentesters who prefer the command line
+- **MCP Server** - expose 78 tools (or 2 tools in opt-in `--code-mode`) and 6 read-only resources to AI assistants (Claude Code, Cursor, etc.) via the Model Context Protocol
+- **CLI** - standalone terminal client for pentesters, including `caido-cli exec` to run sandboxed JavaScript workflows against Caido
 
 Both share the same auth token, the same Go SDK, and the same codebase.
 
@@ -56,7 +56,8 @@ Both share the same auth token, the same Go SDK, and the same codebase.
 - Secret environment variables - values of `SECRET` variables are redacted in `caido_list_environments`; the same opt-out applies
 - Read-only mode - `serve --read-only` registers only the tools that read state, so nothing that sends traffic or changes the project can be called (see [Read-only mode](#read-only-mode))
 - Scope enforcement - `serve --enforce-scope` refuses any request, batch, race or WebSocket connection to a host outside the project scope, and withholds the tools that could change the scope (see [Scope enforcement](#scope-enforcement))
-- Toolsets and compact mode - `serve --toolsets core --compact` cuts the advertised tool list from about 92 KB to about 23 KB, so an agent spends less context before its first call (see [Toolsets](#toolsets))
+- Toolsets, compact mode, and Code Mode - `serve --toolsets core --compact` cuts the advertised tool list to ~27.8 KB, and opt-in `serve --code-mode` replaces all 78 tools with 2 tools (`caido_search` + `caido_execute`, 3.4 KB tool list) over a QuickJS-NG WASM sandbox (see [Toolsets](#toolsets) and [Code Mode](#code-mode))
+- Opt-in plugin backend calls - `serve --plugins quickssrf:createSession,quickssrf:getInteractions` exposes `caido_call_plugin` strictly for operator-allowlisted plugins/functions (off by default, always withheld under `--read-only` and `--enforce-scope`)
 - Tool annotations - every tool declares `readOnlyHint`/`destructiveHint`/`idempotentHint`/`openWorldHint` so MCP clients can distinguish read-only, destructive, and external-network tools
 - Session cookie jar - RFC 6265 jar per replay session; `Set-Cookie` from a response is auto-attached to the next `send_request` against the same session
 - Response fingerprinting - auto-detects content kind (json/html/xml/text/binary) so agents know what they're dealing with
@@ -127,17 +128,18 @@ The startup banner reports the mode and the reduced tool count. A `CAIDO_MCP_REA
 
 ### Toolsets
 
-Every MCP client loads the full tool list into the model's context at the start of a session. With all 76 tools that list is about 96 KB. Two options shrink it:
+Every MCP client loads the full tool list into the model's context at the start of a session. With all 78 tools that list is about 107 KB (wire JSON). Three options shrink it:
 
 - `--toolsets` (or `CAIDO_MCP_TOOLSETS`) registers only the toolsets you name, comma separated.
 - `--compact` (or `CAIDO_MCP_COMPACT=1`) leaves the output schemas out of the list. Results still carry structured content.
+- `--code-mode` (or `CAIDO_MCP_CODE_MODE=1`) replaces the full tool list with 2 tools (`caido_search` and `caido_execute`) over an isolated QuickJS-NG WASM sandbox.
 
-| Configuration | Tools | Tool list |
-|---------------|-------|-----------|
-| default | 76 | 96.4 KB |
-| `--compact` | 76 | 64.9 KB |
-| `--toolsets core` | 31 | 43.8 KB |
-| `--toolsets core --compact` | 31 | 26.1 KB |
+| Configuration | Tools | Tool list (stdio JSON) |
+|---------------|-------|------------------------|
+| default | 78 | 107.3 KB |
+| `--compact` | 78 | 70.6 KB |
+| `--toolsets core --compact` | 31 | 27.8 KB |
+| `--code-mode` | 2 | 3.4 KB (+ 5.1 KB instructions) |
 
 | Toolset | Tools |
 |---------|-------|
@@ -169,7 +171,43 @@ Every MCP client loads the full tool list into the model's context at the start 
 }
 ```
 
-Toolsets combine with `--read-only` and `--enforce-scope`. An unknown toolset name stops the server with the list of valid names. With a toolset selection the server instructions name no specific tool, since which tools exist is then your choice.
+Toolsets combine with `--read-only`, `--enforce-scope`, `--plugins`, and `--code-mode`. An unknown toolset name stops the server with the list of valid names. With a toolset selection the server instructions name no specific tool, since which tools exist is then your choice.
+
+### Code Mode
+
+Start the server with `--code-mode` (or `CAIDO_MCP_CODE_MODE=1`) to advertise 2 tools — `caido_search` (ranked TypeScript signatures) and `caido_execute` (sandboxed JavaScript) — instead of the full 78-tool surface. Scripts run inside a fresh QuickJS-NG WebAssembly runtime (Wazero, pure Go, zero CGO) pinned to an empty read-only WASI directory (no host filesystem, env, exec, or direct network access), calling the inner MCP tools registered with the exact same `--enforce-scope`, `--read-only`, `--toolsets`, and `--plugins` options.
+
+Built-in sandbox globals:
+- `caido.*` — every registered tool in both `camelCase` and `snake_case`, plus `caido.readResource(uri)`
+- `util.*` — `base64Encode/Decode`, `urlEncode/Decode`, `hexEncode/Decode`, `sha256`, `jwtDecode`
+- `store.*` — per-server 2 MiB in-memory scratchpad (`get`, `set`, `delete`, `keys`, `clear`; auto-cleared on `selectProject`)
+- `console.log` — captured in output logs
+
+Operator-only guardrail flags (env vars `CAIDO_MCP_EXEC_*`; the model cannot raise any ceiling):
+- `--exec-max-calls` (default `50`) — max `caido.*` invocations per script
+- `--exec-max-requests` (default `100`) — weighted outbound HTTP/WS request cap (`requests.length` for batch/race tools)
+- `--exec-timeout` (default `30s`) — hard execution timeout
+- `--exec-max-memory-mb` (default `64`) — hard QuickJS heap cap inside WASM
+- `--exec-max-output-bytes` (default `32768`) — cap on serialized result + logs
+- `--exec-audit-log` — optional JSONL audit log path
+
+You can run the same sandboxed scripts from your terminal with `caido-cli exec`:
+
+```bash
+caido-cli exec --search "replay"
+caido-cli exec -c 'const r = await caido.listRequests({ limit: 5 }); return r.requests.map(x => x.path);'
+caido-cli exec sweep.js --enforce-scope --json
+```
+
+### Opt-in plugin backend calls
+
+By default `caido_call_plugin` is not registered. Opt in for specific installed plugin packages or functions with `--plugins` (or `CAIDO_MCP_PLUGINS`):
+
+```bash
+caido-mcp-server serve --plugins quickssrf:createSession,quickssrf:getInteractions
+```
+
+`caido_call_plugin` is enforced against the resolved package `manifestId`, capped at 1 MiB output, blocks HTTP redirects, checks `backend.enabled`, and is always withheld under `--read-only` and `--enforce-scope`.
 
 ### Scope enforcement
 

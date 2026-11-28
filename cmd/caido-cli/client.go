@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
 
@@ -56,37 +57,53 @@ func newStaticClient(caidoURL, token string) (*caido.Client, error) {
 	return client, nil
 }
 
-func newOAuthClient(caidoURL string, tok *auth.StoredToken) (*caido.Client, error) {
+func newOAuthClientWithProvider(caidoURL string, tok *auth.StoredToken) (*caido.Client, func(context.Context) (string, error), error) {
 	client, err := caido.NewClient(caido.Options{URL: caidoURL})
 	if err != nil {
-		return nil, fmt.Errorf("client init: %w", err)
+		return nil, nil, fmt.Errorf("client init: %w", err)
 	}
 	client.SetAccessToken(tok.AccessToken)
 
 	tokenStore, err := auth.NewTokenStore(caidoURL)
 	if err != nil {
-		return nil, fmt.Errorf("token store: %w", err)
+		return nil, nil, fmt.Errorf("token store: %w", err)
 	}
 
-	client.SetTokenRefresher(auth.NewTokenRefresher(caidoURL, tokenStore))
+	refresher := auth.NewTokenRefresher(caidoURL, tokenStore)
+	client.SetTokenRefresher(refresher)
 
-	return client, nil
+	return client, refresher, nil
 }
 
-func newClient(cmd *cobra.Command) (*caido.Client, error) {
+func newOAuthClient(caidoURL string, tok *auth.StoredToken) (*caido.Client, error) {
+	client, _, err := newOAuthClientWithProvider(caidoURL, tok)
+	return client, err
+}
+
+func newClientWithProvider(cmd *cobra.Command) (*caido.Client, func(context.Context) (string, error), error) {
 	url, err := getCaidoURL(cmd)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	if token, _ := auth.StaticToken(); token != "" {
-		return newStaticClient(url, token)
+		c, err := newStaticClient(url, token)
+		if err != nil {
+			return nil, nil, err
+		}
+		tok := token
+		return c, func(context.Context) (string, error) { return tok, nil }, nil
 	}
 
 	tok, err := loadToken(url)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
-	return newOAuthClient(url, tok)
+	return newOAuthClientWithProvider(url, tok)
+}
+
+func newClient(cmd *cobra.Command) (*caido.Client, error) {
+	c, _, err := newClientWithProvider(cmd)
+	return c, err
 }

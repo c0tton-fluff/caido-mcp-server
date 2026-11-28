@@ -394,3 +394,21 @@ func probeTools(
 	}
 	return tools, nil
 }
+
+// ToolCategories returns a map from MCP tool name to its toolset name,
+// derived directly from toolGroups so callers such as Code Mode search
+// never drift from the canonical registration table.
+func ToolCategories(ctx context.Context, client *caido.Client) (map[string]string, error) {
+	cats := make(map[string]string)
+	for _, g := range toolGroups {
+		probed, err := probeTools(ctx, client, g.tools)
+		if err != nil {
+			return nil, err
+		}
+		for _, p := range probed {
+			cats[p.name] = g.name
+		}
+	}
+	cats["caido_call_plugin"] = "admin"
+	return cats, nil
+}

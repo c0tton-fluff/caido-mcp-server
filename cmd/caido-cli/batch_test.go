@@ -1,9 +1,12 @@
 package main
 
 import (
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/spf13/cobra"
 )
 
 func TestParseTokens(t *testing.T) {
@@ -187,4 +190,129 @@ func TestApplyToken(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestReplaceParam(t *testing.T) {
+	tests := []struct {
+		name    string
+		baseURL string
+		param   string
+		value   string
+		want    string
+	}{
+		{
+			name:    "replaces existing param and encodes spaces",
+			baseURL: "https://target.com/api/search?q=test&page=1",
+			param:   "q",
+			value:   "1 OR 1=1",
+			want:    "https://target.com/api/search?q=1+OR+1%3D1&page=1",
+		},
+		{
+			name:    "replaces existing single param",
+			baseURL: "https://target.com/api/search?q=old",
+			param:   "q",
+			value:   "test'",
+			want:    "https://target.com/api/search?q=test%27",
+		},
+		{
+			name:    "does not match substring-prefix param",
+			baseURL: "https://target.com/api/search?myq=1",
+			param:   "q",
+			value:   "test",
+			want:    "https://target.com/api/search?myq=1&q=test",
+		},
+		{
+			name:    "appends when no existing query string",
+			baseURL: "https://target.com/api/search",
+			param:   "q",
+			value:   "1 OR 1=1",
+			want:    "https://target.com/api/search?q=1+OR+1%3D1",
+		},
+		{
+			name:    "replaces exact param when prefix param also exists",
+			baseURL: "https://target.com/api/search?myq=1&q=old&other=2",
+			param:   "q",
+			value:   "a b",
+			want:    "https://target.com/api/search?myq=1&q=a+b&other=2",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := replaceParam(tt.baseURL, tt.param, tt.value)
+			if got != tt.want {
+				t.Errorf("replaceParam(%q, %q, %q) = %q, want %q",
+					tt.baseURL, tt.param, tt.value, got, tt.want)
+			}
+			// Verify the resulting URL builds a valid HTTP request line (no raw spaces).
+			raw, _, _, _, err := buildRequest("GET", got, nil, "")
+			if err != nil {
+				t.Fatalf("buildRequest(%q) error: %v", got, err)
+			}
+			firstLine, _, _ := strings.Cut(raw, "\r\n")
+			if len(strings.Split(firstLine, " ")) != 3 {
+				t.Errorf("malformed HTTP request line %q from URL %q", firstLine, got)
+			}
+		})
+	}
+}
+
+func newTestBatchCmd(jsonVal, dataVal string) *cobra.Command {
+	cmd := &cobra.Command{Use: "test"}
+	cmd.Flags().String("json", "", "")
+	cmd.Flags().String("data", "", "")
+	if jsonVal != "" {
+		_ = cmd.Flags().Set("json", jsonVal)
+	}
+	if dataVal != "" {
+		_ = cmd.Flags().Set("data", dataVal)
+	}
+	return cmd
+}
+
+func TestGetBody(t *testing.T) {
+	t.Run("preserves lowercase content-type header", func(t *testing.T) {
+		cmd := newTestBatchCmd(`{"a":1}`, "")
+		hdrs := map[string]string{"content-type": "application/merge-patch+json"}
+		got, err := getBody(cmd, hdrs)
+		if err != nil {
+			t.Fatalf("getBody() unexpected error: %v", err)
+		}
+		if got != `{"a":1}` {
+			t.Errorf("getBody() = %q, want %q", got, `{"a":1}`)
+		}
+		if _, added := hdrs["Content-Type"]; added {
+			t.Errorf("getBody() added duplicate Content-Type header: %v", hdrs)
+		}
+		if hdrs["content-type"] != "application/merge-patch+json" {
+			t.Errorf("getBody() modified content-type: %v", hdrs)
+		}
+	})
+
+	t.Run("adds Content-Type when absent for json", func(t *testing.T) {
+		cmd := newTestBatchCmd(`{"a":1}`, "")
+		hdrs := map[string]string{}
+		got, err := getBody(cmd, hdrs)
+		if err != nil {
+			t.Fatalf("getBody() unexpected error: %v", err)
+		}
+		if got != `{"a":1}` {
+			t.Errorf("getBody() = %q, want %q", got, `{"a":1}`)
+		}
+		if hdrs["Content-Type"] != "application/json" {
+			t.Errorf("Content-Type = %q, want application/json", hdrs["Content-Type"])
+		}
+	})
+
+	t.Run("propagates error on missing @file", func(t *testing.T) {
+		missing := "@" + filepath.Join(t.TempDir(), "missing.json")
+		cmd := newTestBatchCmd(missing, "")
+		hdrs := map[string]string{}
+		if _, err := getBody(cmd, hdrs); err == nil {
+			t.Fatal("getBody() expected error for missing file, got nil")
+		}
+		if _, added := hdrs["Content-Type"]; added {
+			t.Errorf("getBody() should not mutate headers on error: %v", hdrs)
+		}
+	})
 }

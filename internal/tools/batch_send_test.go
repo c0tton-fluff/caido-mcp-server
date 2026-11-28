@@ -1,6 +1,7 @@
 package tools_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/c0tton-fluff/caido-mcp-server/v4/internal/testutil"
@@ -166,6 +167,9 @@ func TestBatchSendFingerprintExpansion(t *testing.T) {
 		if fp.WordCount == 0 {
 			t.Fatalf("want non-zero wordCount")
 		}
+		if len(fp.SetCookies) != 1 || fp.SetCookies[0] != "token" {
+			t.Fatalf("want setCookies [token] even under default redaction, got %v", fp.SetCookies)
+		}
 	})
 
 	t.Run("includeBody true includes body text", func(t *testing.T) {
@@ -222,6 +226,43 @@ func TestBatchSendFingerprintExpansion(t *testing.T) {
 		output := testutil.UnmarshalToolResult[tools.BatchSendOutput](t, result)
 		if output.Results[0].Reflected != nil {
 			t.Fatalf("want reflected unset when no marker given, got %v", *output.Results[0].Reflected)
+		}
+	})
+
+	t.Run("marker past bodyLimit still detected on full body", func(t *testing.T) {
+		longBody := "<html><head><title>Long Page</title></head><body>" +
+			strings.Repeat("p", 200) + " PAST_LIMIT_MARKER</body></html>"
+		longResp := rawHTTPResponseWithHeaders(200, "Set-Cookie: sess=abc\r\n", longBody)
+
+		env := testutil.NewMCPTestEnv(t, func(s *mcp.Server, c *caido.Client) {
+			tools.RegisterBatchSendTool(s, c)
+		})
+		env.Mock.On("CreateReplaySession", testutil.CreateReplaySessionResponse("batch-long"))
+		env.Mock.On("StartReplayTask", testutil.StartReplayTaskResponse())
+		env.Mock.On("GetReplaySession", testutil.GetReplaySessionResponse("batch-long", "be-long"))
+		env.Mock.On("GetReplayEntry", entryResponseWithRaw("be-long", "br-long", longResp, 200))
+		env.Mock.On("DeleteReplaySessions", map[string]any{
+			"deleteReplaySessions": map[string]any{"deletedIds": []string{}},
+		})
+
+		result := env.CallTool(t, "caido_batch_send", map[string]any{
+			"requests":  oneRequest,
+			"bodyLimit": 25,
+			"marker":    "PAST_LIMIT_MARKER",
+		})
+		if result.IsError {
+			t.Fatalf("unexpected error: %v", result.Content)
+		}
+		output := testutil.UnmarshalToolResult[tools.BatchSendOutput](t, result)
+		r := output.Results[0]
+		if r.Reflected == nil || !*r.Reflected {
+			t.Fatalf("want reflected=true past bodyLimit, got %+v", r.Reflected)
+		}
+		if r.Response == nil || r.Response.Fingerprint == nil || r.Response.Fingerprint.Title != "Long Page" {
+			t.Fatalf("want full-body title, got %+v", r.Response)
+		}
+		if len(r.Response.Fingerprint.SetCookies) != 1 || r.Response.Fingerprint.SetCookies[0] != "sess" {
+			t.Fatalf("want SetCookies [sess], got %v", r.Response.Fingerprint.SetCookies)
 		}
 	})
 }

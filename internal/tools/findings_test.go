@@ -143,12 +143,13 @@ func createFindingPayload(finding map[string]any, errType string) map[string]any
 
 func TestCreateFinding(t *testing.T) {
 	tests := []struct {
-		name     string
-		args     map[string]any
-		mock     map[string]any
-		wantID   string
-		wantHost string
-		wantErr  bool
+		name        string
+		args        map[string]any
+		mock        map[string]any
+		wantID      string
+		wantHost    string
+		wantErr     bool
+		wantErrText string
 	}{
 		{
 			name: "creates finding",
@@ -187,13 +188,21 @@ func TestCreateFinding(t *testing.T) {
 			wantErr: true,
 		},
 		{
-			name: "payload error surfaces as tool error",
+			name: "payload error surfaces as tool error with typename",
 			args: map[string]any{"requestId": "req-1", "title": "ok"},
 			mock: createFindingPayload(map[string]any{
 				"id": "", "title": "", "description": nil,
 				"host": "", "path": "", "reporter": "",
 			}, "OtherUserError"),
-			wantErr: true,
+			wantErr:     true,
+			wantErrText: "OtherUserError",
+		},
+		{
+			name:        "nil finding without payload error returns clean error",
+			args:        map[string]any{"requestId": "req-1", "title": "ok"},
+			mock:        createFindingPayload(nil, ""),
+			wantErr:     true,
+			wantErrText: "no finding",
 		},
 	}
 
@@ -211,6 +220,12 @@ func TestCreateFinding(t *testing.T) {
 			if tt.wantErr {
 				if !result.IsError {
 					t.Fatal("expected error result")
+				}
+				if tt.wantErrText != "" {
+					tc, _ := result.Content[0].(*mcp.TextContent)
+					if tc == nil || !strings.Contains(tc.Text, tt.wantErrText) {
+						t.Fatalf("want error containing %q, got %+v", tt.wantErrText, result.Content)
+					}
 				}
 				return
 			}
@@ -264,6 +279,12 @@ func TestDeleteFindings(t *testing.T) {
 			wantErr: true,
 		},
 		{
+			name:    "both ids and reporter rejected by handler validation",
+			args:    map[string]any{"ids": []string{"f-1"}, "reporter": "Claude"},
+			mock:    nil,
+			wantErr: true,
+		},
+		{
 			name:    "graphql error surfaces as tool error",
 			args:    map[string]any{"ids": []string{"f-1"}},
 			mock:    nil,
@@ -312,6 +333,7 @@ func TestExportFindings(t *testing.T) {
 		mock         map[string]any
 		wantExportID string
 		wantErr      bool
+		wantErrText  string
 	}{
 		{
 			name: "exports by ids",
@@ -342,15 +364,23 @@ func TestExportFindings(t *testing.T) {
 			wantErr: true,
 		},
 		{
-			name: "payload error surfaces as tool error",
+			name:        "both ids and reporter rejected by handler validation",
+			args:        map[string]any{"ids": []string{"f-1"}, "reporter": "Claude"},
+			mock:        nil,
+			wantErr:     true,
+			wantErrText: "not both",
+		},
+		{
+			name: "payload error surfaces as tool error with code",
 			args: map[string]any{"ids": []string{"f-1"}},
 			mock: map[string]any{
 				"exportFindings": map[string]any{
 					"export": nil,
-					"error":  map[string]any{"__typename": "OtherUserError"},
+					"error":  map[string]any{"__typename": "OtherUserError", "code": "EMPTY_EXPORT"},
 				},
 			},
-			wantErr: true,
+			wantErr:     true,
+			wantErrText: "EMPTY_EXPORT",
 		},
 		{
 			name:    "graphql error surfaces as tool error",
@@ -374,6 +404,12 @@ func TestExportFindings(t *testing.T) {
 			if tt.wantErr {
 				if !result.IsError {
 					t.Fatal("expected error result")
+				}
+				if tt.wantErrText != "" {
+					tc, _ := result.Content[0].(*mcp.TextContent)
+					if tc == nil || !strings.Contains(tc.Text, tt.wantErrText) {
+						t.Fatalf("want error containing %q, got %+v", tt.wantErrText, result.Content)
+					}
 				}
 				return
 			}

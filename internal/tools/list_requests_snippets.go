@@ -1,7 +1,6 @@
 package tools
 
 import (
-	"bytes"
 	"context"
 	"encoding/base64"
 	"fmt"
@@ -275,7 +274,7 @@ func splitRaw(raw string) (headers, body []byte) {
 	if err != nil {
 		return nil, nil
 	}
-	headers, body, found := bytes.Cut(decoded, []byte("\r\n\r\n"))
+	headers, body, found := httputil.SplitHeadersBody(decoded)
 	if !found {
 		return headers, nil
 	}

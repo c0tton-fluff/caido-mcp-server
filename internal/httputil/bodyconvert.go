@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"encoding/xml"
 	"fmt"
+	"io"
 	"mime/multipart"
 	"net/url"
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 // BodyFormat identifies a request/response body serialization format.
@@ -120,8 +122,17 @@ func encodeBody(val any, to BodyFormat) (string, error) {
 }
 
 func decodeJSON(body string) (any, error) {
+	dec := json.NewDecoder(strings.NewReader(body))
+	dec.UseNumber()
 	var v any
-	if err := json.Unmarshal([]byte(body), &v); err != nil {
+	if err := dec.Decode(&v); err != nil {
+		return nil, fmt.Errorf("convert body: input is not valid JSON: %w", err)
+	}
+	var trailing any
+	if err := dec.Decode(&trailing); err != io.EOF {
+		if err == nil {
+			return nil, fmt.Errorf("convert body: input is not valid JSON: unexpected trailing data")
+		}
 		return nil, fmt.Errorf("convert body: input is not valid JSON: %w", err)
 	}
 	return v, nil
@@ -223,39 +234,83 @@ func scalarString(val any) string {
 		return "false"
 	case float64:
 		return strconv.FormatFloat(t, 'f', -1, 64)
+	case json.Number:
+		return t.String()
 	default:
 		return fmt.Sprintf("%v", t)
 	}
 }
 
 // encodeXML wraps a JSON value in <root>...</root>. Objects become nested
-// elements, arrays become repeated elements, and scalars become text.
+// elements, arrays become repeated elements, and scalars become text. Top-level
+// arrays are wrapped in <root><item>...</item></root> so the result always has
+// a single valid root element.
 func encodeXML(val any) (string, error) {
 	var b strings.Builder
-	writeXMLElement(&b, xmlRoot, val)
+	if arr, ok := val.([]any); ok {
+		b.WriteString("<" + xmlRoot + ">")
+		for _, item := range arr {
+			if err := writeXMLElement(&b, "item", item); err != nil {
+				return "", err
+			}
+		}
+		b.WriteString("</" + xmlRoot + ">")
+		return b.String(), nil
+	}
+	if err := writeXMLElement(&b, xmlRoot, val); err != nil {
+		return "", err
+	}
 	return b.String(), nil
 }
 
 // writeXMLElement emits one element named tag containing val. Maps recurse
 // with child element names from their keys (sorted for determinism); slices
 // repeat tag once per item; scalars are escaped text.
-func writeXMLElement(b *strings.Builder, tag string, val any) {
+func writeXMLElement(b *strings.Builder, tag string, val any) error {
+	if !isValidXMLName(tag) {
+		return fmt.Errorf("convert body: invalid XML element name %q", tag)
+	}
 	switch t := val.(type) {
 	case map[string]any:
 		b.WriteString("<" + tag + ">")
 		for _, k := range sortedKeys(t) {
-			writeXMLElement(b, k, t[k])
+			if err := writeXMLElement(b, k, t[k]); err != nil {
+				return err
+			}
 		}
 		b.WriteString("</" + tag + ">")
 	case []any:
 		for _, item := range t {
-			writeXMLElement(b, tag, item)
+			if err := writeXMLElement(b, tag, item); err != nil {
+				return err
+			}
 		}
 	default:
 		b.WriteString("<" + tag + ">")
 		b.WriteString(escapeXMLText(scalarString(val)))
 		b.WriteString("</" + tag + ">")
 	}
+	return nil
+}
+
+// isValidXMLName reports whether name is a valid XML NCName (non-empty, starts
+// with a letter or '_', and contains only letters, digits, '_', '-', or '.').
+func isValidXMLName(name string) bool {
+	if name == "" {
+		return false
+	}
+	for i, r := range name {
+		if i == 0 {
+			if !unicode.IsLetter(r) && r != '_' {
+				return false
+			}
+			continue
+		}
+		if !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '_' && r != '-' && r != '.' {
+			return false
+		}
+	}
+	return true
 }
 
 func sortedKeys(m map[string]any) []string {
@@ -389,6 +444,8 @@ func encodeMultipart(val any) (string, error) {
 
 func isScalar(val any) bool {
 	switch val.(type) {
+	case nil, string, bool, float64, json.Number:
+		return true
 	case map[string]any, []any:
 		return false
 	default:

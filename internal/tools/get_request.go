@@ -81,9 +81,10 @@ func getRequestHandler(
 
 		include := input.Include
 		bodyLimit := input.BodyLimit
-		if bodyLimit == 0 {
+		if bodyLimit <= 0 {
 			bodyLimit = httputil.DefaultBodyLimit
 		}
+		bodyOffset := max(input.BodyOffset, 0)
 		encoding, err := httputil.ParseEncoding(input.BodyEncoding)
 		if err != nil {
 			return nil, nil, err
@@ -95,7 +96,7 @@ func getRequestHandler(
 			if includeRequiresRaw(include) {
 				output = processFullRequest(
 					ctx, client, id, include,
-					input.BodyOffset, bodyLimit, encoding,
+					bodyOffset, bodyLimit, encoding,
 				)
 			} else {
 				output = processMetadataRequest(

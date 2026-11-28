@@ -614,3 +614,94 @@ func TestSendRequestCurl(t *testing.T) {
 		}
 	})
 }
+
+func TestSendRequestFullBodyPipeline(t *testing.T) {
+	t.Run("marker and fingerprint inspect full body past bodyLimit", func(t *testing.T) {
+		replay.ResetDefaultSession("")
+		httputil.GlobalResponseCache().Clear("sess-full")
+		t.Cleanup(func() {
+			replay.ResetDefaultSession("")
+			httputil.GlobalResponseCache().Clear("sess-full")
+		})
+
+		longBody := "<html><head><title>Full Title</title></head><body>" +
+			strings.Repeat("x", 200) + " TAIL_MARKER_999</body></html>"
+		rawResp := rawHTTPResponseWithHeaders(200, "Set-Cookie: sid=val; Path=/\r\n", longBody)
+
+		env := testutil.NewMCPTestEnv(t, func(s *mcp.Server, c *caido.Client) {
+			tools.RegisterSendRequestTool(s, c)
+		})
+		env.Mock.On("GetReplaySession", testutil.GetReplaySessionResponse("sess-full", "prev"))
+		env.Mock.On("UpdateReplayEntryDraft", testutil.UpdateReplayEntryDraftResponse("prev"))
+		env.Mock.On("StartReplayTask", testutil.StartReplayTaskResponse())
+		env.Mock.On("GetReplaySession", testutil.GetReplaySessionResponse("sess-full", "e1"))
+		env.Mock.On("GetReplayEntry", entryResponseWithRaw("e1", "r1", rawResp, 200))
+
+		result := env.CallTool(t, "caido_send_request", map[string]any{
+			"raw":        "GET / HTTP/1.1\r\nHost: example.com\r\n\r\n",
+			"sessionId":  "sess-full",
+			"bodyLimit":  40,
+			"bodyOffset": -10,
+			"marker":     "TAIL_MARKER_999",
+		})
+		if result.IsError {
+			t.Fatalf("unexpected error: %v", result.Content)
+		}
+		out := testutil.UnmarshalToolResult[tools.SendRequestOutput](t, result)
+		if out.Response == nil || !out.Response.Truncated {
+			t.Fatalf("expected truncated response, got %+v", out.Response)
+		}
+		if len(out.Response.Body) != 40 {
+			t.Errorf("want body sliced to 40 bytes, got %d", len(out.Response.Body))
+		}
+		if out.Reflected == nil || !*out.Reflected {
+			t.Fatalf("marker past bodyLimit must still set reflected=true, got %+v", out.Reflected)
+		}
+		if out.Response.Fingerprint == nil || out.Response.Fingerprint.Title != "Full Title" {
+			t.Errorf("want Title from full body, got %+v", out.Response.Fingerprint)
+		}
+		if out.Response.Fingerprint.WordCount != len(strings.Fields(longBody)) {
+			t.Errorf("wordCount = %d, want full-body count %d", out.Response.Fingerprint.WordCount, len(strings.Fields(longBody)))
+		}
+	})
+
+	t.Run("diff hashes full body past bodyLimit", func(t *testing.T) {
+		httputil.GlobalResponseCache().Clear("sess-diff-full")
+		t.Cleanup(func() { httputil.GlobalResponseCache().Clear("sess-diff-full") })
+
+		prefix := strings.Repeat("A", 100)
+		raw1 := rawHTTPResponseWithHeaders(200, "", prefix+"-ONE")
+		raw2 := rawHTTPResponseWithHeaders(200, "", prefix+"-TWO")
+
+		env := testutil.NewMCPTestEnv(t, func(s *mcp.Server, c *caido.Client) {
+			tools.RegisterSendRequestTool(s, c)
+		})
+		// Queue both calls upfront: MockHandler retains the last queued
+		// response when len(queue)==1, so queueing entry 2 after call 1
+		// would replay entry 1 a second time.
+		env.Mock.On("GetReplaySession", testutil.GetReplaySessionResponse("sess-diff-full", "e0"))
+		env.Mock.On("GetReplaySession", testutil.GetReplaySessionResponse("sess-diff-full", "e1"))
+		env.Mock.On("GetReplaySession", testutil.GetReplaySessionResponse("sess-diff-full", "e1"))
+		env.Mock.On("GetReplaySession", testutil.GetReplaySessionResponse("sess-diff-full", "e2"))
+		env.Mock.On("UpdateReplayEntryDraft", testutil.UpdateReplayEntryDraftResponse("e0"))
+		env.Mock.On("UpdateReplayEntryDraft", testutil.UpdateReplayEntryDraftResponse("e1"))
+		env.Mock.On("StartReplayTask", testutil.StartReplayTaskResponse())
+		env.Mock.On("GetReplayEntry", entryResponseWithRaw("e1", "r1", raw1, 200))
+		env.Mock.On("GetReplayEntry", entryResponseWithRaw("e2", "r2", raw2, 200))
+
+		args := map[string]any{
+			"raw":       "GET / HTTP/1.1\r\nHost: example.com\r\n\r\n",
+			"sessionId": "sess-diff-full",
+			"bodyLimit": 50,
+		}
+		env.CallTool(t, "caido_send_request", args)
+
+		second := testutil.UnmarshalToolResult[tools.SendRequestOutput](t, env.CallTool(t, "caido_send_request", args))
+		if second.Diff == nil || second.Diff.Same {
+			t.Fatalf("responses differing past bodyLimit must not report Same=true, got %+v", second.Diff)
+		}
+		if !strings.Contains(second.Diff.Summary, "body content differs") {
+			t.Errorf("expected diff summary to explain body content difference, got %q", second.Diff.Summary)
+		}
+	})
+}

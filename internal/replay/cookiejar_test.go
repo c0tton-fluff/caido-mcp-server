@@ -167,3 +167,96 @@ func TestSessionCookieStore_Copy(t *testing.T) {
 		t.Fatal("copying from a session with no jar must be a no-op")
 	}
 }
+
+func TestSessionCookieStore_ClearAll(t *testing.T) {
+	s := NewSessionCookieStore()
+	u := mustURL(t, "https://example.com/")
+	if err := s.SetCookies("s1", u, []*http.Cookie{{Name: "a", Value: "1"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetCookies("s2", u, []*http.Cookie{{Name: "b", Value: "2"}}); err != nil {
+		t.Fatal(err)
+	}
+	s.ClearAll()
+	if s.Has("s1") || s.Has("s2") {
+		t.Fatal("ClearAll must remove all tracked jars")
+	}
+	if got := s.CookiesWithMeta("s1", u); len(got) != 0 {
+		t.Fatalf("ClearAll must drop metadata too, got %+v", got)
+	}
+}
+
+func TestSessionCookieStore_CookiesWithMeta(t *testing.T) {
+	s := NewSessionCookieStore()
+	adminURL := mustURL(t, "https://app.example.com/admin/panel")
+	rootURL := mustURL(t, "https://app.example.com/")
+	httpURL := mustURL(t, "http://app.example.com/admin/panel")
+
+	if err := s.SetCookies("s1", adminURL, []*http.Cookie{
+		{
+			Name:     "session",
+			Value:    "secret-1234",
+			Domain:   ".example.com",
+			Path:     "/admin",
+			Secure:   true,
+			HttpOnly: true,
+		},
+		{
+			Name:  "prefs",
+			Value: "dark",
+			Path:  "/",
+		},
+	}); err != nil {
+		t.Fatalf("SetCookies: %v", err)
+	}
+
+	got := s.CookiesWithMeta("s1", adminURL)
+	if len(got) != 2 {
+		t.Fatalf("want 2 cookies at adminURL, got %+v", got)
+	}
+	byName := make(map[string]CookieInfo, len(got))
+	for _, c := range got {
+		byName[c.Name] = c
+	}
+	sess := byName["session"]
+	if sess.ValueLen != len("secret-1234") || sess.Domain != "example.com" ||
+		sess.Path != "/admin" || !sess.Secure || !sess.HTTPOnly {
+		t.Errorf("unexpected session cookie meta: %+v", sess)
+	}
+	prefs := byName["prefs"]
+	if prefs.ValueLen != len("dark") || prefs.Domain != "app.example.com" ||
+		prefs.Path != "/" || prefs.Secure || prefs.HTTPOnly {
+		t.Errorf("unexpected prefs cookie meta: %+v", prefs)
+	}
+
+	// Secure cookie must not match plain HTTP.
+	httpGot := s.CookiesWithMeta("s1", httpURL)
+	if len(httpGot) != 1 || httpGot[0].Name != "prefs" {
+		t.Errorf("httpURL should only match non-secure prefs, got %+v", httpGot)
+	}
+
+	// /admin cookie must not match /.
+	rootGot := s.CookiesWithMeta("s1", rootURL)
+	if len(rootGot) != 1 || rootGot[0].Name != "prefs" {
+		t.Errorf("rootURL should only match prefs, got %+v", rootGot)
+	}
+
+	// Copy preserves metadata even after Clear(old).
+	s.Copy("s1", "s2")
+	s.Clear("s1")
+	copied := s.CookiesWithMeta("s2", adminURL)
+	if len(copied) != 2 {
+		t.Fatalf("copied session should keep metadata, got %+v", copied)
+	}
+
+	// Expired cookie is dropped from jar and metadata.
+	if err := s.SetCookies("s2", adminURL, []*http.Cookie{
+		{Name: "session", Value: "", Domain: ".example.com", Path: "/admin", MaxAge: -1},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	afterExpire := s.CookiesWithMeta("s2", adminURL)
+	if len(afterExpire) != 1 || afterExpire[0].Name != "prefs" {
+		t.Errorf("expired session cookie must be removed, got %+v", afterExpire)
+	}
+}

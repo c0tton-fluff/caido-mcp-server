@@ -641,3 +641,28 @@ func TestListRequestsSnippetBinaryBodyDoesNotPanic(t *testing.T) {
 		}
 	}
 }
+
+func TestListRequestsSnippetBareLFSeparator(t *testing.T) {
+	body := "token=" + snippetKey
+	rawLF := "HTTP/1.1 200 OK\nContent-Type: text/plain\n\n" + body
+	resp := snippetGetRequestResponse("req-lf", "", body)
+	resp["request"].(map[string]any)["response"].(map[string]any)["raw"] =
+		base64.StdEncoding.EncodeToString([]byte(rawLF))
+
+	env := newListRequestsEnv(t, testutil.ListRequestsResponse("req-lf"))
+	env.Mock.On("GetRequest", resp)
+
+	result := env.CallTool(t, "caido_list_requests", map[string]any{
+		"snippet": map[string]any{"regex": snippetKey},
+	})
+	if result.IsError {
+		t.Fatalf("unexpected error: %v", result.Content)
+	}
+	out := testutil.UnmarshalToolResult[tools.ListRequestsOutput](t, result)
+	if len(out.Requests) != 1 || len(out.Requests[0].Matches) != 1 {
+		t.Fatalf("expected 1 match in bare-LF response body, got %+v", out.Requests)
+	}
+	if out.Requests[0].Matches[0].Part != "responseBody" {
+		t.Errorf("part = %q, want responseBody", out.Requests[0].Matches[0].Part)
+	}
+}

@@ -140,10 +140,12 @@ func runOne(
 	}
 	<-release
 	start := time.Now()
+	_ = c.SetWriteDeadline(time.Now().Add(dialTimeout))
 	if _, werr := c.Write(last); werr != nil {
 		c.res.Error = fmt.Sprintf("final write: %v", werr)
 		return
 	}
+	_ = c.SetWriteDeadline(time.Time{})
 	readResponse(c.Conn, c.res, bodyLimit)
 	c.res.DurationMs = time.Since(start).Milliseconds()
 }
@@ -171,9 +173,11 @@ func writePrimer(c net.Conn, raw string) ([]byte, error) {
 	}
 	primer := raw[:len(raw)-1]
 	last := []byte{raw[len(raw)-1]}
+	_ = c.SetWriteDeadline(time.Now().Add(dialTimeout))
 	if _, err := io.WriteString(c, primer); err != nil {
 		return last, err
 	}
+	_ = c.SetWriteDeadline(time.Time{})
 	return last, nil
 }
 
@@ -188,27 +192,46 @@ func readResponse(c net.Conn, res *Result, bodyLimit int) {
 	}
 	res.StatusLine = strings.TrimRight(statusLine, "\r\n")
 	res.StatusCode = parseStatus(res.StatusLine)
+	contentLength := -1
 	for {
 		line, herr := reader.ReadString('\n')
-		if strings.TrimRight(line, "\r\n") == "" || herr != nil {
+		trimmed := strings.TrimRight(line, "\r\n")
+		if trimmed == "" || herr != nil {
 			break
 		}
+		if colon := strings.IndexByte(trimmed, ':'); colon > 0 {
+			name := strings.TrimSpace(trimmed[:colon])
+			if strings.EqualFold(name, "Content-Length") {
+				val := strings.TrimSpace(trimmed[colon+1:])
+				if n, perr := strconv.Atoi(val); perr == nil && n >= 0 {
+					contentLength = n
+				}
+			}
+		}
 	}
-	res.Body = readBody(c, reader, bodyLimit)
+	res.Body = readBody(c, reader, bodyLimit, contentLength)
 }
 
 // readBody reads up to bodyLimit body bytes, returning promptly once the
-// peer stops sending. It applies a short idle deadline per read so a
-// keep-alive connection with a complete small body does not block for the
-// full dialTimeout waiting to fill a fixed buffer, while a body larger than
-// bodyLimit is still truncated to bodyLimit.
-func readBody(c net.Conn, reader *bufio.Reader, bodyLimit int) string {
-	body := make([]byte, 0, bodyLimit)
-	buf := make([]byte, 4096)
-	for len(body) < bodyLimit {
+// response body is complete. When contentLength >= 0 it stops as soon as
+// min(contentLength, bodyLimit) bytes are received, avoiding the idle wait
+// on keep-alive connections. Otherwise it applies a short idle deadline per
+// read so a keep-alive connection with a complete small body does not block
+// for the full dialTimeout waiting to fill a fixed buffer.
+func readBody(c net.Conn, reader *bufio.Reader, bodyLimit, contentLength int) string {
+	target := bodyLimit
+	if contentLength >= 0 && contentLength < target {
+		target = contentLength
+	}
+	if target == 0 {
+		return ""
+	}
+	body := make([]byte, 0, target)
+	buf := make([]byte, min(4096, target))
+	for len(body) < target {
 		_ = c.SetReadDeadline(time.Now().Add(idleReadTimeout))
 		want := len(buf)
-		if remaining := bodyLimit - len(body); remaining < want {
+		if remaining := target - len(body); remaining < want {
 			want = remaining
 		}
 		n, err := reader.Read(buf[:want])

@@ -1,8 +1,12 @@
 package tools_test
 
 import (
+	"net/http"
+	"net/url"
 	"testing"
 
+	"github.com/c0tton-fluff/caido-mcp-server/v4/internal/httputil"
+	"github.com/c0tton-fluff/caido-mcp-server/v4/internal/replay"
 	"github.com/c0tton-fluff/caido-mcp-server/v4/internal/testutil"
 	"github.com/c0tton-fluff/caido-mcp-server/v4/internal/tools"
 	caido "github.com/caido-community/sdk-go"
@@ -595,6 +599,58 @@ func TestDeleteReplaySessions(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("clears cookie jar, response cache, and default session for deleted IDs only", func(t *testing.T) {
+		replay.ResetDefaultSession("sess-del")
+		u, _ := url.Parse("https://example.com/")
+		store := replay.DefaultCookieStore()
+		if err := store.SetCookies("sess-del", u, []*http.Cookie{{Name: "a", Value: "1"}}); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.SetCookies("sess-keep", u, []*http.Cookie{{Name: "b", Value: "2"}}); err != nil {
+			t.Fatal(err)
+		}
+		httputil.GlobalResponseCache().GetAndSet("sess-del", httputil.ResponseDigest{StatusCode: 200, BodyHash: 7, BodySize: 3})
+		httputil.GlobalResponseCache().GetAndSet("sess-keep", httputil.ResponseDigest{StatusCode: 200, BodyHash: 9, BodySize: 3})
+		t.Cleanup(func() {
+			replay.ResetDefaultSession("")
+			store.Clear("sess-del")
+			store.Clear("sess-keep")
+			httputil.GlobalResponseCache().Clear("sess-del")
+			httputil.GlobalResponseCache().Clear("sess-keep")
+		})
+
+		env := testutil.NewMCPTestEnv(t, func(s *mcp.Server, c *caido.Client) {
+			tools.RegisterDeleteReplaySessionsTool(s, c)
+		})
+		env.Mock.On("DeleteReplaySessions", map[string]any{
+			"deleteReplaySessions": map[string]any{
+				"deletedIds": []string{"sess-del"},
+			},
+		})
+
+		result := env.CallTool(t, "caido_delete_replay_sessions", map[string]any{
+			"ids": []string{"sess-del"},
+		})
+		if result.IsError {
+			t.Fatalf("unexpected error: %v", result.Content)
+		}
+		if got := replay.CurrentDefaultSession(); got != "" {
+			t.Errorf("default session should be cleared when deleted, got %q", got)
+		}
+		if store.Has("sess-del") {
+			t.Error("deleted session cookie jar should be cleared")
+		}
+		if !store.Has("sess-keep") {
+			t.Error("unrelated session cookie jar must remain intact")
+		}
+		if diff := httputil.GlobalResponseCache().GetAndSet("sess-del", httputil.ResponseDigest{StatusCode: 200, BodyHash: 7, BodySize: 3}); diff != nil {
+			t.Errorf("deleted session response cache should be cleared, got diff %+v", diff)
+		}
+		if diff := httputil.GlobalResponseCache().GetAndSet("sess-keep", httputil.ResponseDigest{StatusCode: 200, BodyHash: 9, BodySize: 3}); diff == nil || !diff.Same {
+			t.Errorf("unrelated session response cache should remain intact, got %+v", diff)
+		}
+	})
 }
 
 func TestRenameReplaySession(t *testing.T) {

@@ -3,6 +3,7 @@ package raceattack
 import (
 	"context"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -271,5 +272,140 @@ func TestSendContextCancelStopsTLSHandshake(t *testing.T) {
 	}
 	if results[0].Error == "" {
 		t.Fatal("want a dial error after cancellation")
+	}
+}
+
+func TestReadResponse_ContentLengthAvoidsIdleWait(t *testing.T) {
+	client, server := net.Pipe()
+	defer func() { _ = client.Close() }()
+	defer func() { _ = server.Close() }()
+
+	// Write a complete HTTP response with Content-Length and intentionally
+	// keep the server end open (keep-alive). readResponse must stop as soon as
+	// Content-Length bytes arrive instead of waiting for idleReadTimeout.
+	go func() {
+		_, _ = io.WriteString(server,
+			"HTTP/1.1 200 OK\r\n"+
+				"Content-Length: 7\r\n"+
+				"\r\n"+
+				"ka-body",
+		)
+	}()
+
+	res := &Result{Label: "ka"}
+	start := time.Now()
+	readResponse(client, res, defaultBodyLimit)
+	elapsed := time.Since(start)
+
+	if res.Error != "" {
+		t.Fatalf("unexpected error: %q", res.Error)
+	}
+	if res.StatusCode != 200 {
+		t.Fatalf("StatusCode = %d, want 200", res.StatusCode)
+	}
+	if res.Body != "ka-body" {
+		t.Fatalf("Body = %q, want %q", res.Body, "ka-body")
+	}
+	if elapsed >= idleReadTimeout/2 {
+		t.Fatalf("readResponse took %v, expected well under idleReadTimeout (%v)", elapsed, idleReadTimeout)
+	}
+}
+
+func TestReadResponse_ContentLengthZero(t *testing.T) {
+	client, server := net.Pipe()
+	defer func() { _ = client.Close() }()
+	defer func() { _ = server.Close() }()
+
+	go func() {
+		_, _ = io.WriteString(server,
+			"HTTP/1.1 204 No Content\r\n"+
+				"content-length: 0\r\n"+
+				"\r\n",
+		)
+	}()
+
+	res := &Result{Label: "zero"}
+	start := time.Now()
+	readResponse(client, res, defaultBodyLimit)
+	elapsed := time.Since(start)
+
+	if res.Error != "" {
+		t.Fatalf("unexpected error: %q", res.Error)
+	}
+	if res.StatusCode != 204 {
+		t.Fatalf("StatusCode = %d, want 204", res.StatusCode)
+	}
+	if res.Body != "" {
+		t.Fatalf("Body = %q, want empty", res.Body)
+	}
+	if elapsed >= idleReadTimeout/2 {
+		t.Fatalf("readResponse took %v, expected immediate return", elapsed)
+	}
+}
+
+func TestReadResponse_ContentLengthTruncatedByBodyLimit(t *testing.T) {
+	client, server := net.Pipe()
+	defer func() { _ = client.Close() }()
+	defer func() { _ = server.Close() }()
+
+	go func() {
+		_, _ = io.WriteString(server,
+			"HTTP/1.1 200 OK\r\n"+
+				"Content-Length: 10\r\n"+
+				"\r\n"+
+				"0123456789",
+		)
+	}()
+
+	res := &Result{Label: "trunc"}
+	readResponse(client, res, 5)
+	if res.Body != "01234" {
+		t.Fatalf("Body = %q, want %q", res.Body, "01234")
+	}
+}
+
+type deadlineRecordingConn struct {
+	net.Conn
+	mu             sync.Mutex
+	writeDeadlines []time.Time
+}
+
+func (d *deadlineRecordingConn) SetWriteDeadline(t time.Time) error {
+	d.mu.Lock()
+	d.writeDeadlines = append(d.writeDeadlines, t)
+	d.mu.Unlock()
+	return d.Conn.SetWriteDeadline(t)
+}
+
+func TestWritePrimer_SetsWriteDeadline(t *testing.T) {
+	client, server := net.Pipe()
+	defer func() { _ = client.Close() }()
+	defer func() { _ = server.Close() }()
+
+	rec := &deadlineRecordingConn{Conn: client}
+	const raw = "GET / HTTP/1.1\r\nHost: x\r\n\r\n"
+
+	gotPrimer := make(chan string, 1)
+	go func() {
+		buf := make([]byte, len(raw)-1)
+		_, _ = io.ReadFull(server, buf)
+		gotPrimer <- string(buf)
+	}()
+
+	last, err := writePrimer(rec, raw)
+	if err != nil {
+		t.Fatalf("writePrimer error: %v", err)
+	}
+	if string(last) != "\n" {
+		t.Fatalf("last byte = %q, want %q", last, "\n")
+	}
+	if primer := <-gotPrimer; primer != raw[:len(raw)-1] {
+		t.Fatalf("primer = %q, want %q", primer, raw[:len(raw)-1])
+	}
+
+	rec.mu.Lock()
+	defer rec.mu.Unlock()
+	if len(rec.writeDeadlines) < 1 || rec.writeDeadlines[0].IsZero() {
+		t.Fatalf("expected non-zero write deadline before primer write, got %v", rec.writeDeadlines)
 	}
 }

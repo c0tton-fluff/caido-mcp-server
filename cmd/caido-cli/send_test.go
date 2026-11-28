@@ -1,6 +1,10 @@
 package main
 
-import "testing"
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
 
 func TestBuildRequest(t *testing.T) {
 	tests := []struct {
@@ -122,4 +126,38 @@ func TestBuildRequestNoHost(t *testing.T) {
 	if err == nil {
 		t.Fatal("buildRequest() expected error for URL with no host, got nil")
 	}
+}
+
+func TestResolveBody(t *testing.T) {
+	t.Run("literal body", func(t *testing.T) {
+		got, err := resolveBody(`{"a":1}`)
+		if err != nil {
+			t.Fatalf("resolveBody() unexpected error: %v", err)
+		}
+		if got != `{"a":1}` {
+			t.Errorf("resolveBody() = %q, want %q", got, `{"a":1}`)
+		}
+	})
+
+	t.Run("existing file", func(t *testing.T) {
+		p := filepath.Join(t.TempDir(), "body.json")
+		if err := os.WriteFile(p, []byte(`{"ok":true}`), 0o600); err != nil {
+			t.Fatalf("write temp file: %v", err)
+		}
+		got, err := resolveBody("@" + p)
+		if err != nil {
+			t.Fatalf("resolveBody(@file) unexpected error: %v", err)
+		}
+		if got != `{"ok":true}` {
+			t.Errorf("resolveBody(@file) = %q, want %q", got, `{"ok":true}`)
+		}
+	})
+
+	t.Run("nonexistent file returns error", func(t *testing.T) {
+		missing := filepath.Join(t.TempDir(), "nonexistent.json")
+		got, err := resolveBody("@" + missing)
+		if err == nil {
+			t.Fatalf("resolveBody(@%s) expected error, got nil (body=%q)", missing, got)
+		}
+	})
 }

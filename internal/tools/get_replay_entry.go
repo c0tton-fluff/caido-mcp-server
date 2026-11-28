@@ -63,9 +63,10 @@ func getReplayEntryHandler(
 		}
 
 		bodyLimit := input.BodyLimit
-		if bodyLimit == 0 {
+		if bodyLimit <= 0 {
 			bodyLimit = httputil.DefaultBodyLimit
 		}
+		bodyOffset := max(input.BodyOffset, 0)
 		encoding, err := httputil.ParseEncoding(input.BodyEncoding)
 		if err != nil {
 			return nil, GetReplayEntryOutput{}, err
@@ -78,7 +79,7 @@ func getReplayEntryHandler(
 				entry.Raw,
 			)
 			if decErr == nil {
-				output.Request = string(decoded)
+				output.Request = httputil.RedactRawHeaders(string(decoded))
 			}
 		}
 
@@ -92,7 +93,7 @@ func getReplayEntryHandler(
 			output.RoundtripMs = r.RoundtripTime
 			output.Response = httputil.ParseBase64With(
 				r.Raw, true, true,
-				input.BodyOffset, bodyLimit, encoding,
+				bodyOffset, bodyLimit, encoding,
 			)
 		}
 

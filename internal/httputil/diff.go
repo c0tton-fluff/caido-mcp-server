@@ -75,6 +75,8 @@ func (c *ResponseCache) GetAndSet(sessionID string, current ResponseDigest) *Dif
 			parts = append(parts, "body "+diff.SizeChange)
 		}
 		diff.Summary = "changed: " + strings.Join(parts, ", ")
+	} else if prev.BodyHash != current.BodyHash {
+		diff.Summary = "changed: body content differs (same status and size)"
 	}
 
 	return diff
@@ -83,6 +85,13 @@ func (c *ResponseCache) GetAndSet(sessionID string, current ResponseDigest) *Dif
 func (c *ResponseCache) Clear(sessionID string) {
 	c.mu.Lock()
 	delete(c.entries, sessionID)
+	c.mu.Unlock()
+}
+
+// ClearAll removes all cached response digests.
+func (c *ResponseCache) ClearAll() {
+	c.mu.Lock()
+	c.entries = make(map[string]ResponseDigest)
 	c.mu.Unlock()
 }
 

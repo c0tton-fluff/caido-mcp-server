@@ -1,9 +1,13 @@
 package tools_test
 
 import (
+	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 
+	"github.com/c0tton-fluff/caido-mcp-server/v4/internal/httputil"
+	"github.com/c0tton-fluff/caido-mcp-server/v4/internal/replay"
 	"github.com/c0tton-fluff/caido-mcp-server/v4/internal/testutil"
 	"github.com/c0tton-fluff/caido-mcp-server/v4/internal/tools"
 	caido "github.com/caido-community/sdk-go"
@@ -256,6 +260,51 @@ func TestSelectProject(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("resets default session, cookie jars, and response cache on switch", func(t *testing.T) {
+		replay.ResetDefaultSession("old-default")
+		u, _ := url.Parse("https://example.com/")
+		if err := replay.DefaultCookieStore().SetCookies("old-default", u, []*http.Cookie{
+			{Name: "sid", Value: "secret"},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		httputil.GlobalResponseCache().GetAndSet("old-default", httputil.ResponseDigest{
+			StatusCode: 200, BodyHash: 42, BodySize: 10,
+		})
+		t.Cleanup(func() {
+			replay.ResetDefaultSession("")
+			replay.DefaultCookieStore().ClearAll()
+			httputil.GlobalResponseCache().ClearAll()
+		})
+
+		env := testutil.NewMCPTestEnv(t, func(s *mcp.Server, c *caido.Client) {
+			tools.RegisterSelectProjectTool(s, c)
+		})
+		env.Mock.On("SelectProject", map[string]any{
+			"selectProject": map[string]any{
+				"currentProject": map[string]any{
+					"project": map[string]any{"id": "p2", "name": "Beta"},
+				},
+			},
+		})
+
+		result := env.CallTool(t, "caido_select_project", map[string]any{"id": "p2"})
+		if result.IsError {
+			t.Fatalf("unexpected error: %v", result.Content)
+		}
+		if got := replay.CurrentDefaultSession(); got != "" {
+			t.Errorf("default session should be reset after project switch, got %q", got)
+		}
+		if replay.DefaultCookieStore().Has("old-default") {
+			t.Error("cookie jar should be cleared after project switch")
+		}
+		if diff := httputil.GlobalResponseCache().GetAndSet("old-default", httputil.ResponseDigest{
+			StatusCode: 200, BodyHash: 42, BodySize: 10,
+		}); diff != nil {
+			t.Errorf("response cache should be cleared after project switch, got diff %+v", diff)
+		}
+	})
 }
 
 // TestRenameProject covers caido_rename_project (op RenameProject, field

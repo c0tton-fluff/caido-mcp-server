@@ -157,6 +157,8 @@ func diffSummary(output DiffResponsesOutput, a, b diffSnapshot) string {
 		parts = append(parts, fmt.Sprintf(
 			"body %s%d bytes", sign, output.SizeDelta,
 		))
+	} else if !output.BodyIdentical {
+		parts = append(parts, "body content differs (same size)")
 	}
 	if hd := headerDiffSummary(a.headers, b.headers); hd != "" {
 		parts = append(parts, hd)

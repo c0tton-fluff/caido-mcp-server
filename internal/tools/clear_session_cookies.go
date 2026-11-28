@@ -31,11 +31,15 @@ func clearSessionCookiesHandler(
 		req *mcp.CallToolRequest,
 		input ClearSessionCookiesInput,
 	) (*mcp.CallToolResult, ClearSessionCookiesOutput, error) {
-		sessionID, err := replay.GetOrCreateSession(
-			ctx, client, input.SessionID,
-		)
-		if err != nil {
-			return nil, ClearSessionCookiesOutput{}, err
+		sessionID := input.SessionID
+		if sessionID == "" {
+			sessionID = replay.CurrentDefaultSession()
+		}
+		if sessionID == "" {
+			return nil, ClearSessionCookiesOutput{
+				Cleared: false,
+				Note:    "no default session yet",
+			}, nil
 		}
 
 		cleared := replay.DefaultCookieStore().Clear(sessionID)

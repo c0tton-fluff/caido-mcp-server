@@ -13,7 +13,7 @@ import (
 // CreateScopeInput is the input for the create_scope tool
 type CreateScopeInput struct {
 	Name      string   `json:"name" jsonschema:"required,Name of the scope"`
-	Allowlist []string `json:"allowlist" jsonschema:"required,Patterns to include (e.g. *://example.com/*)"`
+	Allowlist []string `json:"allowlist" jsonschema:"required,Hostnames to include (e.g. example.com, *.example.com)"`
 	Denylist  []string `json:"denylist,omitempty" jsonschema:"Patterns to exclude"`
 }
 

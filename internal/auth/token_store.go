@@ -172,14 +172,33 @@ func (s *TokenStore) Save(token *StoredToken) error {
 		return fmt.Errorf("failed to marshal token: %w", err)
 	}
 
-	tmpPath := s.tokenFilePath() + ".tmp"
-	if err := os.WriteFile(tmpPath, data, filePermission); err != nil {
+	tmpFile, err := os.CreateTemp(s.tokensDir(), ".token-*.tmp")
+	if err != nil {
+		return fmt.Errorf("failed to create temp token file: %w", err)
+	}
+	tmpPath := tmpFile.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+
+	if err := tmpFile.Chmod(filePermission); err != nil {
+		_ = tmpFile.Close()
+		return fmt.Errorf("failed to set token file permissions: %w", err)
+	}
+	if _, err := tmpFile.Write(data); err != nil {
+		_ = tmpFile.Close()
 		return fmt.Errorf("failed to write token file: %w", err)
 	}
+	if err := tmpFile.Close(); err != nil {
+		return fmt.Errorf("failed to close token file: %w", err)
+	}
 	if err := os.Rename(tmpPath, s.tokenFilePath()); err != nil {
-		_ = os.Remove(tmpPath) // best-effort cleanup of the temp file
 		return fmt.Errorf("failed to rename token file: %w", err)
 	}
+	cleanup = false
 
 	return nil
 }

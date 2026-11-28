@@ -1,6 +1,7 @@
 package httputil
 
 import (
+	"bytes"
 	"encoding/base64"
 	"testing"
 )
@@ -237,5 +238,145 @@ func TestParseRaw_FirstLine(t *testing.T) {
 	}
 	if result.FirstLine != "POST /api HTTP/1.1" {
 		t.Fatalf("unexpected first line: %q", result.FirstLine)
+	}
+}
+
+func TestSplitHeadersBody(t *testing.T) {
+	tests := []struct {
+		name        string
+		raw         string
+		wantHeaders string
+		wantBody    string
+		wantFound   bool
+	}{
+		{
+			name:        "crlf delimiter",
+			raw:         "GET / HTTP/1.1\r\nHost: a\r\n\r\nhello",
+			wantHeaders: "GET / HTTP/1.1\r\nHost: a",
+			wantBody:    "hello",
+			wantFound:   true,
+		},
+		{
+			name:        "bare lf delimiter",
+			raw:         "GET / HTTP/1.1\nHost: a\n\nhello",
+			wantHeaders: "GET / HTTP/1.1\nHost: a",
+			wantBody:    "hello",
+			wantFound:   true,
+		},
+		{
+			name:        "bare lf headers with crlf blank line in body",
+			raw:         "POST / HTTP/1.1\nHost: a\n\npart1\r\n\r\npart2",
+			wantHeaders: "POST / HTTP/1.1\nHost: a",
+			wantBody:    "part1\r\n\r\npart2",
+			wantFound:   true,
+		},
+		{
+			name:        "crlf headers with lf blank line in body",
+			raw:         "POST / HTTP/1.1\r\nHost: a\r\n\r\npart1\n\npart2",
+			wantHeaders: "POST / HTTP/1.1\r\nHost: a",
+			wantBody:    "part1\n\npart2",
+			wantFound:   true,
+		},
+		{
+			name:        "empty body after delimiter",
+			raw:         "GET / HTTP/1.1\r\nHost: a\r\n\r\n",
+			wantHeaders: "GET / HTTP/1.1\r\nHost: a",
+			wantBody:    "",
+			wantFound:   true,
+		},
+		{
+			name:        "no delimiter",
+			raw:         "GET / HTTP/1.1\r\nHost: a",
+			wantHeaders: "GET / HTTP/1.1\r\nHost: a",
+			wantBody:    "",
+			wantFound:   false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			headers, body, found := SplitHeadersBody([]byte(tt.raw))
+			if found != tt.wantFound {
+				t.Fatalf("found = %v, want %v", found, tt.wantFound)
+			}
+			if !bytes.Equal(headers, []byte(tt.wantHeaders)) {
+				t.Errorf("headers = %q, want %q", headers, tt.wantHeaders)
+			}
+			if !tt.wantFound {
+				if body != nil {
+					t.Errorf("expected nil body when not found, got %q", body)
+				}
+				return
+			}
+			if !bytes.Equal(body, []byte(tt.wantBody)) {
+				t.Errorf("body = %q, want %q", body, tt.wantBody)
+			}
+		})
+	}
+}
+
+func TestParseRaw_BareLFMessage(t *testing.T) {
+	raw := []byte(
+		"POST /submit HTTP/1.1\n" +
+			"Host: example.com\n" +
+			"Content-Type: text/plain\n" +
+			"\n" +
+			"line1\r\n\r\nline2",
+	)
+	result := ParseRaw(raw, true, true, 0, 0)
+	if result == nil {
+		t.Fatal("expected non-nil result")
+	}
+	if result.FirstLine != "POST /submit HTTP/1.1" {
+		t.Errorf("FirstLine = %q, want %q", result.FirstLine, "POST /submit HTTP/1.1")
+	}
+	if len(result.Headers) != 2 {
+		t.Fatalf("expected 2 headers, got %d: %+v", len(result.Headers), result.Headers)
+	}
+	wantBody := "line1\r\n\r\nline2"
+	if result.Body != wantBody {
+		t.Errorf("Body = %q, want %q", result.Body, wantBody)
+	}
+	if result.BodySize != len(wantBody) {
+		t.Errorf("BodySize = %d, want %d", result.BodySize, len(wantBody))
+	}
+}
+
+func TestParseRaw_ExpandedSensitiveHeadersRedacted(t *testing.T) {
+	t.Setenv("CAIDO_ALLOW_SENSITIVE_HEADERS", "")
+
+	newHeaders := []string{
+		"X-Amz-Security-Token",
+		"X-Access-Token",
+		"X-Session-Token",
+		"Private-Token",
+		"Api-Key",
+		"X-Secret-Key",
+		"X-Functions-Key",
+	}
+
+	var raw bytes.Buffer
+	raw.WriteString("GET / HTTP/1.1\r\nHost: example.com\r\n")
+	for _, h := range newHeaders {
+		raw.WriteString(h + ": super-secret-value\r\n")
+	}
+	raw.WriteString("\r\n")
+
+	result := ParseRaw(raw.Bytes(), true, false, 0, 0)
+	if result == nil {
+		t.Fatal("expected non-nil result")
+	}
+
+	got := make(map[string]string, len(result.Headers))
+	for _, h := range result.Headers {
+		got[h.Name] = h.Value
+	}
+	if got["Host"] != "example.com" {
+		t.Errorf("Host = %q, want example.com", got["Host"])
+	}
+	for _, h := range newHeaders {
+		if got[h] != Redacted {
+			t.Errorf("header %s = %q, want %q", h, got[h], Redacted)
+		}
 	}
 }

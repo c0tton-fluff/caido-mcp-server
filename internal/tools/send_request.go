@@ -1,13 +1,14 @@
 package tools
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
 	"strconv"
-	"strings"
 
 	"github.com/c0tton-fluff/caido-mcp-server/v4/internal/httputil"
 	"github.com/c0tton-fluff/caido-mcp-server/v4/internal/replay"
@@ -82,6 +83,119 @@ func carryOverSession(oldID string, res *replay.SendResult) {
 	if res.DeletedOriginal {
 		replay.DefaultCookieStore().Clear(oldID)
 		httputil.GlobalResponseCache().Clear(oldID)
+	}
+}
+
+// responseProcessOpts configures the shared single-decode response pipeline
+// used by send_request and edit_request.
+type responseProcessOpts struct {
+	sessionID   string
+	bodyLimit   int
+	bodyOffset  int
+	includeBody bool
+	marker      string
+	useJar      bool
+	reqURL      *url.URL
+	jarStatus   *CookieJarStatus
+}
+
+// processReplayResponse decodes resp.Raw once, enriches the fingerprint,
+// checks marker reflection, and computes the session-diff digest against the
+// FULL untruncated body before slicing to bodyLimit or applying includeBody.
+func processReplayResponse(
+	resp *caido.ReplayResponse,
+	output *SendRequestOutput,
+	opts responseProcessOpts,
+) {
+	output.StatusCode = resp.StatusCode
+	output.RoundtripMs = resp.RoundtripTime
+	if resp.Raw == "" {
+		return
+	}
+
+	rawDecoded, err := base64.StdEncoding.DecodeString(resp.Raw)
+	if err != nil {
+		return
+	}
+
+	_, fullBody, _ := httputil.SplitHeadersBody(rawDecoded)
+
+	bodyOffset := max(opts.bodyOffset, 0)
+	bodyLimit := opts.bodyLimit
+	if bodyLimit <= 0 {
+		headersOnly := httputil.ParseRaw(rawDecoded, true, false, 0, 0)
+		if headersOnly != nil && headersOnly.Fingerprint != nil {
+			bodyLimit = httputil.AdaptiveBodyLimit(*headersOnly.Fingerprint, 0)
+		} else {
+			bodyLimit = httputil.DefaultBodyLimit
+		}
+	}
+
+	output.Response = httputil.ParseRaw(
+		rawDecoded, true, true, bodyOffset, bodyLimit,
+	)
+
+	// Set-Cookie header VALUES are replaced with "[REDACTED]" by ParseRaw's
+	// default sensitive-header handling, so ExtractRawSetCookies works
+	// directly against the raw bytes decoded above.
+	setCookies := httputil.ExtractRawSetCookies(rawDecoded)
+
+	// Enrich the fingerprint with response-only details (status code, title,
+	// redirect target, cookie names, word count) and check the reflection
+	// marker against the FULL untruncated body, before the dedup/includeBody
+	// logic below may clear the body.
+	if output.Response != nil {
+		if output.Response.Fingerprint != nil {
+			httputil.PopulateResponseDetails(
+				output.Response.Fingerprint, resp.StatusCode,
+				output.Response.Headers, fullBody,
+			)
+			output.Response.Fingerprint.SetCookies = cookiesToNames(setCookies)
+		}
+		if opts.marker != "" {
+			reflected := bytes.Contains(fullBody, []byte(opts.marker))
+			output.Reflected = &reflected
+		}
+	}
+
+	// Diff against previous response in the same session using the FULL
+	// untruncated body so differences past bodyLimit are never missed.
+	if output.Response != nil {
+		digest := httputil.ResponseDigest{
+			StatusCode: resp.StatusCode,
+			BodyHash:   httputil.HashBody(fullBody),
+			BodySize:   len(fullBody),
+		}
+		diff := httputil.GlobalResponseCache().GetAndSet(opts.sessionID, digest)
+		if diff != nil {
+			output.Diff = diff
+			if diff.Same {
+				// The digest hashes status + body only, so "Same" proves the
+				// BODY repeated, not the headers. Clear the (large) body to
+				// save context, but keep headers -- a header can appear or
+				// change on a byte-identical body (X-Flag, rate-limit
+				// counters, tokens) and is exactly the signal a body-only
+				// dedup must not hide.
+				output.Response.Body = ""
+			}
+		}
+	}
+
+	// Omit body text when the caller opts out; the fingerprint (already
+	// populated above) stays either way.
+	if output.Response != nil && !opts.includeBody {
+		output.Response.Body = ""
+		output.Response.Truncated = false
+	}
+
+	// Persist Set-Cookie back into the session jar.
+	if opts.useJar && opts.reqURL != nil && len(setCookies) > 0 {
+		storeErr := replay.DefaultCookieStore().SetCookies(
+			opts.sessionID, opts.reqURL, setCookies,
+		)
+		if storeErr == nil && opts.jarStatus != nil {
+			opts.jarStatus.StoredCookies = cookiesToNames(setCookies)
+		}
 	}
 }
 
@@ -274,98 +388,20 @@ func sendRequestHandler(
 				entry.Request.Raw, true, false, 0, 0,
 			)
 			if entry.Request.Response != nil {
-				resp := entry.Request.Response
-				output.StatusCode = resp.StatusCode
-				output.RoundtripMs = resp.RoundtripTime
-
-				bodyLimit := input.BodyLimit
-				if bodyLimit == 0 {
-					headersOnly := httputil.ParseBase64(resp.Raw, true, false, 0, 0)
-					if headersOnly != nil && headersOnly.Fingerprint != nil {
-						bodyLimit = httputil.AdaptiveBodyLimit(*headersOnly.Fingerprint, 0)
-					} else {
-						bodyLimit = httputil.DefaultBodyLimit
-					}
-				}
-
-				output.Response = httputil.ParseBase64(
-					resp.Raw, true, true,
-					input.BodyOffset, bodyLimit,
-				)
-
-				// Decode the raw (undecoded, unredacted) response once.
-				// Set-Cookie header VALUES are replaced with "[REDACTED]"
-				// by ParseRaw's default sensitive-header handling, so the
-				// parsed output.Response.Headers cannot yield real cookie
-				// names; ExtractRawSetCookies works directly against the
-				// raw bytes instead, same as the existing jar logic below.
-				rawDecoded, rawDecodeErr := base64.StdEncoding.DecodeString(resp.Raw)
-				var setCookies []*http.Cookie
-				if rawDecodeErr == nil {
-					setCookies = httputil.ExtractRawSetCookies(rawDecoded)
-				}
-
-				// Enrich the fingerprint with response-only details
-				// (status code, title, redirect target, cookie names,
-				// word count) and check the reflection marker, before
-				// the dedup/includeBody logic below may clear the body.
-				if output.Response != nil {
-					if output.Response.Fingerprint != nil {
-						httputil.PopulateResponseDetails(
-							output.Response.Fingerprint, resp.StatusCode,
-							output.Response.Headers, []byte(output.Response.Body),
-						)
-						output.Response.Fingerprint.SetCookies = cookiesToNames(setCookies)
-					}
-					if input.Marker != "" {
-						reflected := strings.Contains(output.Response.Body, input.Marker)
-						output.Reflected = &reflected
-					}
-				}
-
-				// Diff against previous response in same session.
-				if output.Response != nil {
-					digest := httputil.ResponseDigest{
-						StatusCode: resp.StatusCode,
-						BodyHash:   httputil.HashBody([]byte(output.Response.Body)),
-						BodySize:   output.Response.BodySize,
-					}
-					diff := httputil.GlobalResponseCache().GetAndSet(sessionID, digest)
-					if diff != nil {
-						output.Diff = diff
-						if diff.Same {
-							// The digest hashes status + body only, so "Same"
-							// proves the BODY repeated, not the headers. Clear
-							// the (large) body to save context, but keep headers
-							// -- a header can appear or change on a byte-identical
-							// body (X-Flag, rate-limit counters, tokens) and is
-							// exactly the signal a body-only dedup must not hide.
-							output.Response.Body = ""
-						}
-					}
-				}
-
-				// Omit body text when the caller opts out. Default true
-				// preserves existing behavior; the fingerprint (already
-				// populated above) stays either way.
 				includeBody := true
 				if input.IncludeBody != nil {
 					includeBody = *input.IncludeBody
 				}
-				if output.Response != nil && !includeBody {
-					output.Response.Body = ""
-					output.Response.Truncated = false
-				}
-
-				// Persist Set-Cookie back into the session jar.
-				if useJar && len(setCookies) > 0 {
-					storeErr := replay.DefaultCookieStore().SetCookies(
-						sessionID, reqURL, setCookies,
-					)
-					if storeErr == nil {
-						jarStatus.StoredCookies = cookiesToNames(setCookies)
-					}
-				}
+				processReplayResponse(entry.Request.Response, &output, responseProcessOpts{
+					sessionID:   sessionID,
+					bodyLimit:   input.BodyLimit,
+					bodyOffset:  input.BodyOffset,
+					includeBody: includeBody,
+					marker:      input.Marker,
+					useJar:      useJar,
+					reqURL:      reqURL,
+					jarStatus:   jarStatus,
+				})
 			}
 		}
 
@@ -380,7 +416,7 @@ func RegisterSendRequestTool(
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "caido_send_request",
 		Title:       "Send HTTP Request",
-		Description: `Send an HTTP request; returns statusCode, headers, body, and a response fingerprint (title, redirect, cookie names, word count, notableHeaders). Polls up to 10s; on timeout returns entryId for get_replay_entry. Without sessionId, requests reuse one unnamed default session. To file a request as its own titled session inside a collection, pass collectionId and/or name instead of sessionId; reuse the returned sessionId for follow-ups. Session cookies auto-persist across calls with the same sessionId (useCookieJar:false to disable). includeBody:false omits body text; marker checks response body for reflection. See README "Response fingerprinting" for field details.`,
+		Description: `Send an HTTP request; returns statusCode, headers, body, and a response fingerprint (title, redirect, cookie names, word count, notableHeaders). Polls up to 10s; on timeout returns entryId for get_replay_entry. Without sessionId, requests reuse one unnamed default session. To file a request as its own titled session inside a collection, pass collectionId and/or name instead of sessionId; reuse the returned sessionId for follow-ups. Session cookies auto-persist across calls with the same sessionId (useCookieJar:false to disable). includeBody:false omits body text; marker checks response body for reflection.`,
 		InputSchema: schemaFor[SendRequestInput](func(s *jsonschema.Schema) {
 			if p := prop(s, "raw"); p != nil {
 				p.MaxLength = intPtr(maxRawRequestBytes)

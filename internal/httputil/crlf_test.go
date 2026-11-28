@@ -84,6 +84,37 @@ func TestParseHostHeader_EmptyInput(t *testing.T) {
 	}
 }
 
+func TestParseHostHeader_IgnoresBody(t *testing.T) {
+	tests := []struct {
+		name string
+		raw  string
+		want string
+	}{
+		{
+			name: "crlf blank line stops scan before body host",
+			raw:  "POST / HTTP/1.1\r\nContent-Type: text/plain\r\n\r\nHost: spoofed.example.com\r\n",
+			want: "",
+		},
+		{
+			name: "lf blank line stops scan before body host",
+			raw:  "POST / HTTP/1.1\nContent-Type: text/plain\n\nhost: spoofed.example.com\n",
+			want: "",
+		},
+		{
+			name: "real header beats body host",
+			raw:  "POST / HTTP/1.1\r\nHost: real.example.com\r\n\r\nHost: body.example.com",
+			want: "real.example.com",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := ParseHostHeader(tt.raw); got != tt.want {
+				t.Fatalf("ParseHostHeader() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
 // TestNormalizeCRLF_BodyUntouched pins that only the header section is
 // normalized. The body is sent byte for byte: appending CRLF after it or
 // rewriting its LFs changes what the server receives and breaks

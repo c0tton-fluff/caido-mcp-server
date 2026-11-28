@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -35,20 +36,20 @@ Auth modes (--auth):
   header:NAME          NAME: TOKEN
 
 Examples:
-  caido batch sweep https://target.com/api/profile \
+  caido-cli batch sweep https://target.com/api/profile \
     -t "owner=eyJ1...,cross=eyJ2...,noauth"
 
-  caido batch sweep https://target.com/dashboard \
+  caido-cli batch sweep https://target.com/dashboard \
     --auth cookie:token -t "owner=eyJ1...,cross=eyJ2...,noauth"
 
-  caido batch fuzz "https://target.com/api/search?q=test" \
+  caido-cli batch fuzz "https://target.com/api/search?q=test" \
     -p q -v "test,test',test'--,1 OR 1=1" -H "Authorization: Bearer eyJ..."
 
-  caido batch ep -t eyJ... \
+  caido-cli batch ep -t eyJ... \
     https://target.com/dashboard \
     https://target.com/admin
 
-  caido batch file batch.json`,
+  caido-cli batch file batch.json`,
 }
 
 var (
@@ -107,10 +108,13 @@ type tokenDef struct {
 }
 
 func runBatchSweep(cmd *cobra.Command, args []string) error {
-	url := args[0]
+	targetURL := args[0]
 	method, _ := cmd.Flags().GetString("method")
 	hdrs := getHeaders(cmd)
-	body := getBody(cmd, hdrs)
+	body, err := getBody(cmd, hdrs)
+	if err != nil {
+		return err
+	}
 	tokensRaw, _ := cmd.Flags().GetString("tokens")
 	authMode, _ := cmd.Flags().GetString("auth")
 
@@ -123,7 +127,7 @@ func runBatchSweep(cmd *cobra.Command, args []string) error {
 	for _, tok := range tokens {
 		h := copyHeaders(hdrs)
 		applyToken(h, tok.Value, authMode)
-		raw, host, port, tls, err := buildRawRequest(method, url, h, body)
+		raw, host, port, tls, err := buildRawRequest(method, targetURL, h, body)
 		if err != nil {
 			return fmt.Errorf("build request for %s: %w", tok.Label, err)
 		}
@@ -143,7 +147,10 @@ func runBatchFuzz(cmd *cobra.Command, args []string) error {
 	baseURL := args[0]
 	method, _ := cmd.Flags().GetString("method")
 	hdrs := getHeaders(cmd)
-	body := getBody(cmd, hdrs)
+	body, err := getBody(cmd, hdrs)
+	if err != nil {
+		return err
+	}
 	param, _ := cmd.Flags().GetString("param")
 	valuesRaw, _ := cmd.Flags().GetString("values")
 
@@ -186,7 +193,10 @@ func runBatchFuzz(cmd *cobra.Command, args []string) error {
 
 func runBatchEp(cmd *cobra.Command, args []string) error {
 	hdrs := getHeaders(cmd)
-	body := getBody(cmd, hdrs)
+	body, err := getBody(cmd, hdrs)
+	if err != nil {
+		return err
+	}
 	tokensRaw, _ := cmd.Flags().GetString("tokens")
 	authMode, _ := cmd.Flags().GetString("auth")
 	method, _ := cmd.Flags().GetString("method")
@@ -302,14 +312,17 @@ func executeBatch(
 	defer cancel()
 
 	fmt.Fprintf(os.Stderr,
-		"caido batch: %d requests, concurrency %d\n",
+		"caido-cli batch: %d requests, concurrency %d\n",
 		len(reqs), concurrency,
 	)
 
 	results := replay.RunBatch(ctx, client, reqs, concurrency, bodyLimit)
 
 	if jsonOut {
-		data, _ := json.MarshalIndent(results, "", "  ")
+		data, err := json.MarshalIndent(results, "", "  ")
+		if err != nil {
+			return fmt.Errorf("marshal results: %w", err)
+		}
 		fmt.Println(string(data))
 	} else if verbose {
 		printVerbose(results)
@@ -389,19 +402,32 @@ func getHeaders(cmd *cobra.Command) map[string]string {
 	return hdrs
 }
 
-func getBody(cmd *cobra.Command, hdrs map[string]string) string {
+func getBody(cmd *cobra.Command, hdrs map[string]string) (string, error) {
 	j, _ := cmd.Flags().GetString("json")
 	if j != "" {
-		if _, ok := hdrs["Content-Type"]; !ok {
+		body, err := resolveBody(j)
+		if err != nil {
+			return "", err
+		}
+		if !hasHeaderKey(hdrs, "content-type") {
 			hdrs["Content-Type"] = "application/json"
 		}
-		return resolveBody(j)
+		return body, nil
 	}
 	d, _ := cmd.Flags().GetString("data")
 	if d != "" {
 		return resolveBody(d)
 	}
-	return ""
+	return "", nil
+}
+
+func hasHeaderKey(hdrs map[string]string, name string) bool {
+	for k := range hdrs {
+		if strings.EqualFold(k, name) {
+			return true
+		}
+	}
+	return false
 }
 
 func copyHeaders(src map[string]string) map[string]string {
@@ -490,23 +516,34 @@ func splitCSV(raw string) []string {
 }
 
 func replaceParam(baseURL, param, value string) string {
-	if strings.Contains(baseURL, param+"=") {
-		parts := strings.SplitN(baseURL, "?", 2)
-		if len(parts) == 2 {
-			params := strings.Split(parts[1], "&")
-			for i, p := range params {
-				if strings.HasPrefix(p, param+"=") {
-					params[i] = param + "=" + value
-				}
+	escapedVal := url.QueryEscape(value)
+	escapedKey := url.QueryEscape(param)
+
+	base, frag, hasFrag := strings.Cut(baseURL, "#")
+	pathPart, queryPart, hasQuery := strings.Cut(base, "?")
+
+	var out string
+	if !hasQuery || queryPart == "" {
+		out = pathPart + "?" + escapedKey + "=" + escapedVal
+	} else {
+		params := strings.Split(queryPart, "&")
+		replaced := false
+		for i, p := range params {
+			k, _, _ := strings.Cut(p, "=")
+			if k == param || k == escapedKey {
+				params[i] = k + "=" + escapedVal
+				replaced = true
 			}
-			return parts[0] + "?" + strings.Join(params, "&")
 		}
+		if !replaced {
+			params = append(params, escapedKey+"="+escapedVal)
+		}
+		out = pathPart + "?" + strings.Join(params, "&")
 	}
-	sep := "?"
-	if strings.Contains(baseURL, "?") {
-		sep = "&"
+	if hasFrag {
+		out += "#" + frag
 	}
-	return baseURL + sep + param + "=" + value
+	return out
 }
 
 func truncate(s string, n int) string {

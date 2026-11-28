@@ -12,11 +12,12 @@ coverage.out
 .idea/
 .vscode/
 
-# Token
-~/.caido-mcp/
-.claude/
+# OS
+.DS_Store
 
 # Tool scratch output
+.claude/
 .codex/
 graphify-out/
 .aider*
+Resume/

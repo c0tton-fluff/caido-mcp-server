@@ -4,9 +4,6 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
-### Security
-- **Release binaries are now built with the latest stable Go.** The release job built with the `go.mod` minimum (Go 1.25.0) while the CI vulnerability check ran on stable Go, so the check did not cover the standard library that shipped. The v4.7.0 binaries were built with Go 1.25.0, which is inside the affected range of GO-2026-6859 (fixed in Go 1.26.11 and 1.27.4). The release job now sets up stable Go with `check-latest`, and runs `govulncheck` on that same toolchain before it builds, so a release cannot publish from a toolchain with a known reachable vulnerability. Installing with `go install` was not affected: it builds with your own toolchain.
-
 ## [4.7.0] - 2026-11-28
 
 Sandboxed JavaScript Code Mode (`--code-mode` + `caido-cli exec`), WebSocket replay entry reads and draft staging (building on @DavidCarliez's #86), opt-in allowlisted plugin backend calls (`--plugins`, building on @DavidCarliez's #80), and a full security and reliability hardening sweep across auth refresh, credential redaction, replay pipelines, CLI, and the installer. Works with Caido 0.57+; WebSocket replay and plugin backend features target Caido 0.59+. 78 default MCP tools (2 in `--code-mode`), 6 resources.
@@ -21,6 +18,9 @@ Sandboxed JavaScript Code Mode (`--code-mode` + `caido-cli exec`), WebSocket rep
 - **Credential redaction:** `caido_get_replay_entry` now redacts sensitive request headers (HTTP and WS handshakes), added 7 more sensitive header names (`X-Amz-Security-Token`, `X-Access-Token`, `X-Session-Token`, `Private-Token`, `Api-Key`, `X-Secret-Key`, `X-Functions-Key`), and unified `SplitHeadersBody` across `\r\n\r\n` and `\n\n`.
 - **Replay, diff, and nil-safety:** nil-pointer guards in `caido_automate_task_control` and `caido_create_finding`, single-decode full-body `marker`/`HashBody`/`SetCookies` pipeline, `bodyLimit <= 0` / `bodyOffset < 0` clamps across all read/send tools, `PollForEntry` early short-circuit on `entry.Error`, project/session state cleanup on `select_project`/`delete_replay_sessions`, `export_findings` write annotation + mutual-exclusion guard, and `caido-cli` shared auth/body/query fixes.
 - **Installer & CI:** `install.sh` now verifies SHA-256 checksums against `sha256sums.txt` and installs atomically; GitHub Actions in `release.yml` SHA-pinned.
+
+### Security
+- **The v4.7.0 binaries were rebuilt with a patched Go toolchain.** The release job built with the `go.mod` minimum (Go 1.25.0) while the CI vulnerability check ran on stable Go, so the check did not cover the standard library that shipped; Go 1.25.0 is inside the affected range of GO-2026-6859. The release job now sets up stable Go with `check-latest` and runs `govulncheck` on that toolchain before it builds (#91). The v4.7.0 assets were rebuilt from the same tag with Go 1.27.4 on 2026-11-28 at 19:45 UTC, and `sha256sums.txt` was replaced with them. If you downloaded a binary before then, download it again. Installing with `go install` was not affected: it builds with your own toolchain.
 
 ## [4.6.0] - 2026-11-24
 

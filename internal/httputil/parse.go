@@ -234,7 +234,7 @@ func ParseRawWith(
 		}
 		// The text candidate is the same slice moved to rune boundaries, so
 		// a text body cut mid-rune is still text.
-		textStart, textEnd := runeBoundary(bodyPart, start), runeBoundary(bodyPart, end)
+		textStart, textEnd := RuneBoundary(bodyPart, start), RuneBoundary(bodyPart, end)
 		text := bodyPart[textStart:textEnd]
 		if mode == EncodingAuto {
 			if useBase64(text, contentType(headerPart)) {
@@ -329,7 +329,7 @@ func binaryMediaType(mediaType string) bool {
 	return false
 }
 
-// runeBoundary moves a byte position that falls inside a UTF-8 rune to the
+// RuneBoundary moves a byte position that falls inside a UTF-8 rune to the
 // end of that rune, and returns every other position unchanged. Applied to
 // both ends of a text slice it gives each rune to the page it starts in: a
 // rune cut by bodyLimit is returned whole (up to three bytes past the limit)
@@ -339,7 +339,7 @@ func binaryMediaType(mediaType string) bool {
 // Only a valid rune that really straddles pos moves it. Stray continuation
 // bytes and other invalid sequences are left where they are, so binary data
 // is never shortened.
-func runeBoundary(body []byte, pos int) int {
+func RuneBoundary(body []byte, pos int) int {
 	if pos <= 0 || pos >= len(body) || utf8.RuneStart(body[pos]) {
 		return pos
 	}

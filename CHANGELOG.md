@@ -4,6 +4,9 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+- **WebSocket replay entries can be read and drafted.** `caido_get_replay_entry` now reads WebSocket replay entries (`sessionKind`: `auto`/`HTTP`/`WS`; auto tries HTTP and falls back to WS on not-found) and returns the kind, redacted handshake request/response, pending draft, recorded frames (`messageLimit`, default 20, max 100) and `streamId` for paging via `caido_list_ws_messages`. Binary frames return base64 and truncated UTF-8 text frames keep whole runes. Two new write tools in the `websocket` toolset — `caido_set_ws_message_draft` (fetches only `draft.editorState` and caps the echoed preview at 2000 bytes) and `caido_clear_ws_message_draft` — manage the staged draft.
+
 ## [4.6.0] - 2026-11-24
 
 Four contributions from David Carliez that make captured traffic easier for an agent to read: binary bodies that survive the round trip, regex snippets that find a value without loading the body, a sitemap that can be walked in one call, and WebSocket listings that fill the page. Plus a dependency fix for a WebSocket advisory. Works with Caido 0.57+. Checked against a live Caido 0.59.0 server. 76 MCP tools, 6 resources.

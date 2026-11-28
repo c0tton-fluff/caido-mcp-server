@@ -241,3 +241,103 @@ func TestIsKnownFormat(t *testing.T) {
 		t.Error("IsKnownFormat(csv) = true, want false")
 	}
 }
+
+func TestConvertBody_Preserves64BitIntegers(t *testing.T) {
+	// 9007199254740993 = 2^53 + 1; float64 rounds it to 9007199254740992.
+	const bigID = "9007199254740993"
+	src := `{"id":` + bigID + `}`
+
+	formOut, _, err := ConvertBody(src, FormatJSON, FormatForm)
+	if err != nil {
+		t.Fatalf("json->form error: %v", err)
+	}
+	if formOut != "id="+bigID {
+		t.Errorf("json->form = %q, want %q", formOut, "id="+bigID)
+	}
+
+	xmlOut, _, err := ConvertBody(src, FormatJSON, FormatXML)
+	if err != nil {
+		t.Fatalf("json->xml error: %v", err)
+	}
+	wantXML := "<root><id>" + bigID + "</id></root>"
+	if xmlOut != wantXML {
+		t.Errorf("json->xml = %q, want %q", xmlOut, wantXML)
+	}
+
+	mpOut, _, err := ConvertBody(src, FormatJSON, FormatMultipart)
+	if err != nil {
+		t.Fatalf("json->multipart error: %v", err)
+	}
+	if !strings.Contains(mpOut, bigID) {
+		t.Errorf("json->multipart missing exact 64-bit integer %s:\n%s", bigID, mpOut)
+	}
+}
+
+func TestConvertBody_RejectsTrailingJSONGarbage(t *testing.T) {
+	inputs := []string{
+		`{"a":1}{"b":2}`,
+		`{"a":1} trailing`,
+	}
+	for _, in := range inputs {
+		if _, _, err := ConvertBody(in, FormatJSON, FormatForm); err == nil {
+			t.Errorf("expected error for trailing JSON data %q, got nil", in)
+		}
+	}
+}
+
+func TestConvertBody_JSONToXML_RejectsInvalidElementNames(t *testing.T) {
+	badInputs := []string{
+		`{"": "empty"}`,
+		`{"123": "starts-with-digit"}`,
+		`{"bad key": "space"}`,
+		`{"a><injected/>": "xml-injection"}`,
+		`{"a/b": "slash"}`,
+		`{"a=b": "equals"}`,
+		`{"a&b": "amp"}`,
+		`{"a\"b": "quote"}`,
+		`[{"bad key": "in-array"}]`,
+	}
+	for _, in := range badInputs {
+		if out, _, err := ConvertBody(in, FormatJSON, FormatXML); err == nil {
+			t.Errorf("ConvertBody(%q, json, xml) succeeded with %q, want error", in, out)
+		}
+	}
+}
+
+func TestConvertBody_JSONToXML_TopLevelArray(t *testing.T) {
+	tests := []struct {
+		name string
+		src  string
+		want string
+	}{
+		{
+			name: "scalar array",
+			src:  `["x","y"]`,
+			want: "<root><item>x</item><item>y</item></root>",
+		},
+		{
+			name: "empty array",
+			src:  `[]`,
+			want: "<root></root>",
+		},
+		{
+			name: "array of objects",
+			src:  `[{"a":"1"},{"a":"2"}]`,
+			want: "<root><item><a>1</a></item><item><a>2</a></item></root>",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, ct, err := ConvertBody(tt.src, FormatJSON, FormatXML)
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if ct != "application/xml" {
+				t.Errorf("contentType = %q", ct)
+			}
+			if got != tt.want {
+				t.Errorf("xml = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}

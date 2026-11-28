@@ -40,6 +40,16 @@ func TestHasHeader_BodyContentIgnored(t *testing.T) {
 	}
 }
 
+func TestHasHeader_BareLF(t *testing.T) {
+	raw := "POST / HTTP/1.1\nHost: x\nX-Custom: 1\n\nCookie: in-body=true\r\n\r\nmore"
+	if !HasHeader(raw, "x-custom") {
+		t.Errorf("HasHeader should find header in bare-LF request")
+	}
+	if HasHeader(raw, "Cookie") {
+		t.Errorf("HasHeader should ignore body content after bare-LF terminator")
+	}
+}
+
 func TestInjectHeader_PreservesBody(t *testing.T) {
 	raw := "POST /login HTTP/1.1\r\nHost: x\r\nContent-Length: 4\r\n\r\ndata"
 	out := InjectHeader(raw, "Cookie", "auth=token")
@@ -89,6 +99,21 @@ func TestExtractRawSetCookies_NoCookies(t *testing.T) {
 	raw := []byte("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
 	if got := ExtractRawSetCookies(raw); len(got) != 0 {
 		t.Errorf("expected 0 cookies, got %#v", got)
+	}
+}
+
+func TestExtractRawSetCookies_BareLF(t *testing.T) {
+	raw := []byte("HTTP/1.1 200 OK\n" +
+		"Set-Cookie: sid=lf123; Path=/\n" +
+		"\n" +
+		"Set-Cookie: spoofed=inbody\r\n\r\n")
+
+	cookies := ExtractRawSetCookies(raw)
+	if len(cookies) != 1 {
+		t.Fatalf("expected 1 cookie, got %d: %#v", len(cookies), cookies)
+	}
+	if cookies[0].Name != "sid" || cookies[0].Value != "lf123" {
+		t.Errorf("got cookie %s=%s, want sid=lf123", cookies[0].Name, cookies[0].Value)
 	}
 }
 

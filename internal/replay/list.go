@@ -157,10 +157,12 @@ func ListSessions(
 			}
 			out = append(out, s)
 		}
-		if !conn.PageInfo.HasNextPage || conn.PageInfo.EndCursor == nil {
+		end := conn.PageInfo.EndCursor
+		if !conn.PageInfo.HasNextPage || end == nil || *end == "" ||
+			(after != nil && *end == *after) {
 			return out, nil
 		}
-		after = conn.PageInfo.EndCursor
+		after = end
 	}
 }
 
@@ -187,10 +189,12 @@ func ListCollections(
 				out = append(out, CollectionSummary{ID: e.Node.ID, Name: e.Node.Name})
 			}
 		}
-		if !conn.PageInfo.HasNextPage || conn.PageInfo.EndCursor == nil {
+		end := conn.PageInfo.EndCursor
+		if !conn.PageInfo.HasNextPage || end == nil || *end == "" ||
+			(after != nil && *end == *after) {
 			return out, nil
 		}
-		after = conn.PageInfo.EndCursor
+		after = end
 	}
 }
 

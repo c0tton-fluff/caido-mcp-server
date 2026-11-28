@@ -35,6 +35,7 @@ type exportFindingsPayload struct {
 	} `json:"export"`
 	Error *struct {
 		Typename string `json:"__typename"`
+		Code     string `json:"code,omitempty"`
 	} `json:"error"`
 }
 
@@ -106,6 +107,11 @@ func exportFindingsHandler(
 				"provide either ids or reporter",
 			)
 		}
+		if len(input.IDs) > 0 && input.Reporter != "" {
+			return nil, ExportFindingsOutput{}, fmt.Errorf(
+				"provide either ids or reporter, not both",
+			)
+		}
 
 		resp, err := exportFindingsRaw(
 			ctx, client.GraphQL, input.IDs, input.Reporter,
@@ -121,6 +127,12 @@ func exportFindingsHandler(
 			)
 		}
 		if payload.Error != nil {
+			if payload.Error.Code != "" {
+				return nil, ExportFindingsOutput{}, fmt.Errorf(
+					"export findings failed: %s (%s)",
+					payload.Error.Typename, payload.Error.Code,
+				)
+			}
 			return nil, ExportFindingsOutput{}, fmt.Errorf(
 				"export findings failed: %s",
 				payload.Error.Typename,
@@ -146,6 +158,6 @@ func RegisterExportFindingsTool(
 		Name:        "caido_export_findings",
 		Title:       "Export Findings",
 		Description: `Export findings. Filter by IDs or reporter name. Returns exportId for download.`,
-		Annotations: readOnlyAnn(),
+		Annotations: writeAnn(false, false, false),
 	}, exportFindingsHandler(client))
 }

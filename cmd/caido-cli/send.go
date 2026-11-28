@@ -16,13 +16,13 @@ var sendCmd = &cobra.Command{
 	Long: `Send an HTTP request through Caido's Replay API.
 
 Builds the raw HTTP request from method, URL, headers, and body.
-Same interface as 'caido raw' with structured argument building.
+Same interface as 'caido-cli raw' with structured argument building.
 
 Examples:
-  caido send GET https://target.com/api/users
-  caido send POST https://target.com/api/login -j '{"user":"admin","pass":"test"}'
-  caido send PUT https://target.com/api/profile -H "Authorization: Bearer tok" -j '{"role":"admin"}'
-  caido send DELETE https://target.com/api/users/5 -H "Cookie: session=abc"`,
+  caido-cli send GET https://target.com/api/users
+  caido-cli send POST https://target.com/api/login -j '{"user":"admin","pass":"test"}'
+  caido-cli send PUT https://target.com/api/profile -H "Authorization: Bearer tok" -j '{"role":"admin"}'
+  caido-cli send DELETE https://target.com/api/users/5 -H "Cookie: session=abc"`,
 	Args: cobra.ExactArgs(2),
 	RunE: runSend,
 }
@@ -47,12 +47,20 @@ func runSend(cmd *cobra.Command, args []string) error {
 
 	body := ""
 	if jsonData != "" {
-		body = resolveBody(jsonData)
+		var err error
+		body, err = resolveBody(jsonData)
+		if err != nil {
+			return err
+		}
 		if !hasHeaderPrefix(headers, "content-type") {
 			headers = append(headers, "Content-Type: application/json")
 		}
 	} else if data != "" {
-		body = resolveBody(data)
+		var err error
+		body, err = resolveBody(data)
+		if err != nil {
+			return err
+		}
 	}
 
 	raw, host, port, useTLS, err := buildRequest(
@@ -162,13 +170,14 @@ func hasHeaderPrefix(headers []string, prefix string) bool {
 	return false
 }
 
-func resolveBody(val string) string {
+func resolveBody(val string) (string, error) {
 	if strings.HasPrefix(val, "@") {
-		data, err := readFileBytes(val[1:])
+		path := val[1:]
+		data, err := readFileBytes(path)
 		if err != nil {
-			return val
+			return "", fmt.Errorf("read body file %s: %w", path, err)
 		}
-		return string(data)
+		return string(data), nil
 	}
-	return val
+	return val, nil
 }

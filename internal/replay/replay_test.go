@@ -521,3 +521,79 @@ func TestSwapDefaultSession(t *testing.T) {
 		t.Fatalf("want cache b, got %q", got)
 	}
 }
+
+func TestCurrentDefaultSessionAndResetIf(t *testing.T) {
+	t.Cleanup(func() { ResetDefaultSession("") })
+	ResetDefaultSession("")
+	if got := CurrentDefaultSession(); got != "" {
+		t.Fatalf("want empty default session, got %q", got)
+	}
+	if ResetDefaultSessionIf("") {
+		t.Fatal("ResetDefaultSessionIf empty string must return false")
+	}
+	if ResetDefaultSessionIf("s1") {
+		t.Fatal("ResetDefaultSessionIf must return false when default is empty")
+	}
+
+	ResetDefaultSession("s1")
+	if got := CurrentDefaultSession(); got != "s1" {
+		t.Fatalf("want default session s1, got %q", got)
+	}
+	if ResetDefaultSessionIf("other") {
+		t.Fatal("ResetDefaultSessionIf must not clear a different session")
+	}
+	if got := CurrentDefaultSession(); got != "s1" {
+		t.Fatalf("default session must remain s1, got %q", got)
+	}
+	if !ResetDefaultSessionIf("s1") {
+		t.Fatal("ResetDefaultSessionIf must clear matching session")
+	}
+	if got := CurrentDefaultSession(); got != "" {
+		t.Fatalf("want empty default session after reset, got %q", got)
+	}
+}
+
+func TestPollForEntry_ReturnsImmediatelyOnEntryError(t *testing.T) {
+	client, mock, rec := newRecordingEnv(t)
+
+	mock.On("GetReplaySession", testutil.GetReplaySessionResponse("sess-err", "entry-err"))
+	mock.On("GetReplayEntry", map[string]any{
+		"replayEntry": map[string]any{
+			"__typename": "ReplayEntryHttp",
+			"id":         "entry-err",
+			"raw":        "",
+			"error":      "connection refused",
+			"createdAt":  int64(1714900000000),
+			"connection": map[string]any{
+				"host":  "example.com",
+				"port":  443,
+				"isTLS": true,
+			},
+			"settings": map[string]any{"placeholders": []any{}},
+			"request":  nil,
+		},
+	})
+
+	start := time.Now()
+	entry, err := PollForEntry(context.Background(), client, "sess-err", "prev-entry")
+	if entry != nil {
+		t.Fatalf("want nil entry on replay error, got %+v", entry)
+	}
+	if err == nil || !strings.Contains(err.Error(), "replay error: connection refused") {
+		t.Fatalf("want replay error, got %v", err)
+	}
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Fatalf("PollForEntry took %v; expected immediate return on entry error", elapsed)
+	}
+	rec.mu.Lock()
+	defer rec.mu.Unlock()
+	getEntryCalls := 0
+	for _, op := range rec.ops {
+		if op.Name == "GetReplayEntry" {
+			getEntryCalls++
+		}
+	}
+	if getEntryCalls != 1 {
+		t.Fatalf("want 1 GetReplayEntry call, got %d", getEntryCalls)
+	}
+}

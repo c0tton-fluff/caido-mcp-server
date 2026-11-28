@@ -13,7 +13,7 @@ import (
 // GetSessionCookiesInput selects which session jar to inspect.
 type GetSessionCookiesInput struct {
 	SessionID string `json:"sessionId,omitempty" jsonschema:"Replay session ID. Omit to target the current default session."`
-	URL       string `json:"url,omitempty" jsonschema:"URL whose cookies should be returned (RFC 6265 domain/path matching). Required."`
+	URL       string `json:"url" jsonschema:"required,URL whose cookies should be returned (RFC 6265 domain/path matching)"`
 }
 
 // SessionCookie is the redacted shape returned to the LLM. Cookie
@@ -59,14 +59,19 @@ func getSessionCookiesHandler(
 			)
 		}
 
-		sessionID, err := replay.GetOrCreateSession(
-			ctx, client, input.SessionID,
-		)
-		if err != nil {
-			return nil, GetSessionCookiesOutput{}, err
+		sessionID := input.SessionID
+		if sessionID == "" {
+			sessionID = replay.CurrentDefaultSession()
+		}
+		if sessionID == "" {
+			return nil, GetSessionCookiesOutput{
+				URL:     input.URL,
+				Cookies: []SessionCookie{},
+				Count:   0,
+			}, nil
 		}
 
-		cookies := replay.DefaultCookieStore().Cookies(sessionID, u)
+		cookies := replay.DefaultCookieStore().CookiesWithMeta(sessionID, u)
 		out := GetSessionCookiesOutput{
 			SessionID: sessionID,
 			URL:       input.URL,
@@ -74,16 +79,13 @@ func getSessionCookiesHandler(
 			Count:     len(cookies),
 		}
 		for _, c := range cookies {
-			if c == nil {
-				continue
-			}
 			out.Cookies = append(out.Cookies, SessionCookie{
 				Name:     c.Name,
-				ValueLen: len(c.Value),
+				ValueLen: c.ValueLen,
 				Domain:   c.Domain,
 				Path:     c.Path,
 				Secure:   c.Secure,
-				HTTPOnly: c.HttpOnly,
+				HTTPOnly: c.HTTPOnly,
 			})
 		}
 		return nil, out, nil

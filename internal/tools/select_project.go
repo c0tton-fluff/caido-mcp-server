@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/c0tton-fluff/caido-mcp-server/v4/internal/httputil"
+	"github.com/c0tton-fluff/caido-mcp-server/v4/internal/replay"
 	caido "github.com/caido-community/sdk-go"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -47,6 +49,9 @@ func selectProjectHandler(
 		}
 
 		cp := payload.CurrentProject
+		replay.ResetDefaultSession("")
+		replay.DefaultCookieStore().ClearAll()
+		httputil.GlobalResponseCache().ClearAll()
 		return nil, SelectProjectOutput{
 			ID:   cp.Project.Id,
 			Name: cp.Project.Name,

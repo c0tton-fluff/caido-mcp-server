@@ -222,16 +222,43 @@ func (a *Authenticator) waitForToken(
 	}
 	defer func() { _ = conn.Close() }()
 
+	// gorilla/websocket's ReadJSON and WriteJSON ignore ctx and have no
+	// deadlines here, so a cancelled ctx cannot unblock a stalled handshake
+	// or subscription read. Close the connection on cancellation to force
+	// any blocked operation to return; done stops this watcher when
+	// waitForToken returns.
+	done := make(chan struct{})
+	defer close(done)
+	go func() {
+		select {
+		case <-ctx.Done():
+			_ = conn.Close()
+		case <-done:
+		}
+	}()
+
 	initMsg := map[string]any{
 		"type": "connection_init",
 	}
 	if err := conn.WriteJSON(initMsg); err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		return nil, fmt.Errorf("failed to send init: %w", err)
 	}
 
 	var ackResp map[string]any
 	if err := conn.ReadJSON(&ackResp); err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		return nil, fmt.Errorf("failed to read ack: %w", err)
+	}
+	if ackResp["type"] != "connection_ack" {
+		return nil, fmt.Errorf(
+			"unexpected websocket handshake response type %v, expected connection_ack",
+			ackResp["type"],
+		)
 	}
 
 	subMsg := map[string]any{
@@ -261,6 +288,9 @@ func (a *Authenticator) waitForToken(
 	}
 
 	if err := conn.WriteJSON(subMsg); err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		return nil, fmt.Errorf(
 			"failed to send subscription: %w", err,
 		)
@@ -269,24 +299,11 @@ func (a *Authenticator) waitForToken(
 	return a.readTokenFromWS(ctx, conn)
 }
 
-// readTokenFromWS reads and parses the token from the WS
+// readTokenFromWS reads and parses the token from the WS.
+// Callers must cancel/close conn on ctx cancellation (see waitForToken).
 func (a *Authenticator) readTokenFromWS(
 	ctx context.Context, conn *websocket.Conn,
 ) (*StoredToken, error) {
-	// gorilla/websocket's ReadJSON ignores ctx and has no read deadline
-	// here, so a cancelled ctx cannot unblock a blocked read. Close the
-	// connection on cancellation to force the read to return; the done
-	// channel stops this watcher when the function returns.
-	done := make(chan struct{})
-	defer close(done)
-	go func() {
-		select {
-		case <-ctx.Done():
-			_ = conn.Close()
-		case <-done:
-		}
-	}()
-
 	for {
 		select {
 		case <-ctx.Done():

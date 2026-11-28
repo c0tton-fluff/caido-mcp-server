@@ -15,8 +15,8 @@ var requestCmd = &cobra.Command{
 	Long: `Fetch a request from proxy history and display full details.
 
 Examples:
-  caido request 12345
-  caido request 12345 -b 5000`,
+  caido-cli request 12345
+  caido-cli request 12345 -b 5000`,
 	Args: cobra.ExactArgs(1),
 	RunE: runRequest,
 }

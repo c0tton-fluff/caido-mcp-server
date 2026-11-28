@@ -51,14 +51,38 @@ func ParseEncoding(v string) (Encoding, error) {
 // sensitiveHeaders are redacted in tool output to prevent
 // leaking credentials to the LLM context.
 var sensitiveHeaders = map[string]bool{
-	"authorization":       true,
-	"cookie":              true,
-	"set-cookie":          true,
-	"proxy-authorization": true,
-	"x-api-key":           true,
-	"x-auth-token":        true,
-	"x-csrf-token":        true,
-	"x-xsrf-token":        true,
+	"authorization":        true,
+	"cookie":               true,
+	"set-cookie":           true,
+	"proxy-authorization":  true,
+	"x-api-key":            true,
+	"x-auth-token":         true,
+	"x-csrf-token":         true,
+	"x-xsrf-token":         true,
+	"x-amz-security-token": true,
+	"x-access-token":       true,
+	"x-session-token":      true,
+	"private-token":        true,
+	"api-key":              true,
+	"x-secret-key":         true,
+	"x-functions-key":      true,
+}
+
+// SplitHeadersBody splits a raw HTTP message at the first blank-line boundary
+// separating headers from the body. It handles both CRLF ("\r\n\r\n") and
+// bare-LF ("\n\n") delimiters, picking whichever appears first so a "\r\n\r\n"
+// sequence inside a body never overrides an earlier "\n\n" header terminator.
+// When no boundary is found it returns (raw, nil, false).
+func SplitHeadersBody(raw []byte) (headers, body []byte, found bool) {
+	crlfIdx := bytes.Index(raw, []byte("\r\n\r\n"))
+	lfIdx := bytes.Index(raw, []byte("\n\n"))
+	if crlfIdx >= 0 && (lfIdx < 0 || crlfIdx < lfIdx) {
+		return raw[:crlfIdx], raw[crlfIdx+4:], true
+	}
+	if lfIdx >= 0 {
+		return raw[:lfIdx], raw[lfIdx+2:], true
+	}
+	return raw, nil, false
 }
 
 // allowSensitiveHeaders reports whether sensitive-header redaction is disabled.
@@ -156,12 +180,7 @@ func ParseRawWith(
 	encoding Encoding,
 ) *ParsedMessage {
 	result := &ParsedMessage{}
-	parts := bytes.SplitN(raw, []byte("\r\n\r\n"), 2)
-	headerPart := parts[0]
-	var bodyPart []byte
-	if len(parts) > 1 {
-		bodyPart = parts[1]
-	}
+	headerPart, bodyPart, _ := SplitHeadersBody(raw)
 
 	if includeHeaders {
 		allowSensitive := allowSensitiveHeaders()

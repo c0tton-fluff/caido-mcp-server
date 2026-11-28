@@ -77,8 +77,17 @@ func createFindingHandler(
 
 		payload := resp.CreateFinding
 		if payload.Error != nil {
+			errType := "unknown"
+			if tn := (*payload.Error).GetTypename(); tn != nil && *tn != "" {
+				errType = *tn
+			}
 			return nil, CreateFindingOutput{}, fmt.Errorf(
-				"create finding failed",
+				"create finding failed: %s", errType,
+			)
+		}
+		if payload.Finding == nil {
+			return nil, CreateFindingOutput{}, fmt.Errorf(
+				"create finding returned no finding",
 			)
 		}
 

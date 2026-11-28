@@ -1,8 +1,14 @@
 package tools_test
 
 import (
+	"encoding/base64"
+	"net/http"
+	"net/url"
+	"strings"
 	"testing"
 
+	"github.com/c0tton-fluff/caido-mcp-server/v4/internal/httputil"
+	"github.com/c0tton-fluff/caido-mcp-server/v4/internal/replay"
 	"github.com/c0tton-fluff/caido-mcp-server/v4/internal/testutil"
 	"github.com/c0tton-fluff/caido-mcp-server/v4/internal/tools"
 	caido "github.com/caido-community/sdk-go"
@@ -477,5 +483,140 @@ func TestClearSessionCookiesTool(t *testing.T) {
 	}
 	if out.Note == "" {
 		t.Errorf("expected a note explaining no jar was tracked")
+	}
+}
+
+func TestGetReplayEntry_RedactsHeadersAndClampsBodyLimit(t *testing.T) {
+	t.Setenv("CAIDO_ALLOW_SENSITIVE_HEADERS", "")
+
+	rawReq := "POST /secret HTTP/1.1\r\n" +
+		"Host: example.com\r\n" +
+		"Authorization: Bearer super-secret-token\r\n" +
+		"Cookie: sid=live-cookie-value\r\n" +
+		"X-Api-Key: ak-12345\r\n" +
+		"X-Custom: keep-me\r\n\r\n" +
+		"request-body"
+	longRespBody := strings.Repeat("Z", httputil.DefaultBodyLimit+500)
+
+	entryData := testutil.GetReplayEntryResponse("entry-sec", "req-sec", 200, longRespBody)
+	entryMap := entryData["replayEntry"].(map[string]any)
+	entryMap["raw"] = base64.StdEncoding.EncodeToString([]byte(rawReq))
+
+	env := testutil.NewMCPTestEnv(t, func(s *mcp.Server, c *caido.Client) {
+		tools.RegisterGetReplayEntryTool(s, c)
+	})
+	env.Mock.On("GetReplayEntry", entryData)
+
+	result := env.CallTool(t, "caido_get_replay_entry", map[string]any{
+		"id":         "entry-sec",
+		"bodyLimit":  -10,
+		"bodyOffset": -5,
+	})
+	if result.IsError {
+		t.Fatalf("unexpected error: %v", result.Content)
+	}
+	out := testutil.UnmarshalToolResult[tools.GetReplayEntryOutput](t, result)
+
+	for _, secret := range []string{"super-secret-token", "live-cookie-value", "ak-12345"} {
+		if strings.Contains(out.Request, secret) {
+			t.Errorf("output.Request leaked secret %q: %s", secret, out.Request)
+		}
+	}
+	if !strings.Contains(out.Request, "Authorization: [REDACTED]") {
+		t.Errorf("expected redacted Authorization header, got %q", out.Request)
+	}
+	if !strings.Contains(out.Request, "X-Custom: keep-me") || !strings.Contains(out.Request, "request-body") {
+		t.Errorf("non-sensitive header/body altered: %q", out.Request)
+	}
+	if out.Response == nil {
+		t.Fatal("expected response to be parsed")
+	}
+	if len(out.Response.Body) != httputil.DefaultBodyLimit {
+		t.Errorf("negative bodyLimit should clamp to %d, got len %d", httputil.DefaultBodyLimit, len(out.Response.Body))
+	}
+	if !out.Response.Truncated {
+		t.Error("expected response body to be truncated at DefaultBodyLimit")
+	}
+}
+
+func TestGetSessionCookies_NoDefaultSessionAndWithMeta(t *testing.T) {
+	t.Run("no default session makes zero GraphQL calls", func(t *testing.T) {
+		replay.ResetDefaultSession("")
+		t.Cleanup(func() { replay.ResetDefaultSession("") })
+
+		env := testutil.NewMCPTestEnv(t, func(s *mcp.Server, c *caido.Client) {
+			tools.RegisterGetSessionCookiesTool(s, c)
+		})
+		result := env.CallTool(t, "caido_get_session_cookies", map[string]any{
+			"url": "https://example.com/app",
+		})
+		if result.IsError {
+			t.Fatalf("unexpected error: %v", result.Content)
+		}
+		out := testutil.UnmarshalToolResult[tools.GetSessionCookiesOutput](t, result)
+		if out.SessionID != "" || out.Count != 0 || len(out.Cookies) != 0 {
+			t.Fatalf("expected empty result, got %+v", out)
+		}
+		if env.Mock.Calls("CreateReplaySession") != 0 {
+			t.Fatalf("must not create a replay session in read-only cookie inspection")
+		}
+	})
+
+	t.Run("returns cookie attributes without value", func(t *testing.T) {
+		store := replay.DefaultCookieStore()
+		u, _ := url.Parse("https://app.example.com/admin/index")
+		if err := store.SetCookies("sess-meta", u, []*http.Cookie{
+			{
+				Name:     "auth",
+				Value:    "top-secret",
+				Domain:   ".example.com",
+				Path:     "/admin",
+				Secure:   true,
+				HttpOnly: true,
+			},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { store.Clear("sess-meta") })
+
+		env := testutil.NewMCPTestEnv(t, func(s *mcp.Server, c *caido.Client) {
+			tools.RegisterGetSessionCookiesTool(s, c)
+		})
+		result := env.CallTool(t, "caido_get_session_cookies", map[string]any{
+			"sessionId": "sess-meta",
+			"url":       "https://app.example.com/admin/index",
+		})
+		if result.IsError {
+			t.Fatalf("unexpected error: %v", result.Content)
+		}
+		out := testutil.UnmarshalToolResult[tools.GetSessionCookiesOutput](t, result)
+		if out.Count != 1 || len(out.Cookies) != 1 {
+			t.Fatalf("want 1 cookie, got %+v", out)
+		}
+		c := out.Cookies[0]
+		if c.Name != "auth" || c.ValueLen != len("top-secret") ||
+			c.Domain != "example.com" || c.Path != "/admin" || !c.Secure || !c.HTTPOnly {
+			t.Errorf("unexpected cookie metadata: %+v", c)
+		}
+	})
+}
+
+func TestClearSessionCookies_NoDefaultSessionMakesZeroGraphQLCalls(t *testing.T) {
+	replay.ResetDefaultSession("")
+	t.Cleanup(func() { replay.ResetDefaultSession("") })
+
+	env := testutil.NewMCPTestEnv(t, func(s *mcp.Server, c *caido.Client) {
+		tools.RegisterClearSessionCookiesTool(s, c)
+	})
+	result := env.CallTool(t, "caido_clear_session_cookies", map[string]any{})
+	if result.IsError {
+		t.Fatalf("unexpected error: %v", result.Content)
+	}
+	out := testutil.UnmarshalToolResult[tools.ClearSessionCookiesOutput](t, result)
+	if out.Cleared || out.Note != "no default session yet" {
+		t.Fatalf("unexpected output: %+v", out)
+	}
+	if env.Mock.Calls("CreateReplaySession") != 0 {
+		t.Fatal("must not create a replay session when clearing empty default")
 	}
 }

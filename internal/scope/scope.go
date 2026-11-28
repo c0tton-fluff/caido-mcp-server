@@ -31,10 +31,10 @@ type Verdict struct {
 }
 
 // ParseHost extracts a bare, lowercased, port-stripped host from either a
-// bare host string ("example.com", "example.com:8080") or a full URL
-// ("https://example.com:8443/path"). If the input parses as a URL with a
-// host component, that host is used; otherwise the whole input is treated
-// as the host, with any trailing port stripped.
+// bare host string ("example.com", "example.com:8080", "example.com/path")
+// or a full URL ("https://example.com:8443/path"). If the input parses as a
+// URL with a host component, that host is used; otherwise any path, query,
+// fragment, and trailing port are stripped.
 func ParseHost(raw string) string {
 	raw = strings.TrimSpace(raw)
 	if u, err := url.Parse(raw); err == nil && u.Host != "" {
@@ -42,8 +42,13 @@ func ParseHost(raw string) string {
 	}
 
 	host := raw
-	if h, _, err := net.SplitHostPort(raw); err == nil {
+	if idx := strings.IndexAny(host, "/?#"); idx >= 0 {
+		host = host[:idx]
+	}
+	if h, _, err := net.SplitHostPort(host); err == nil {
 		host = h
+	} else if strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]") {
+		host = host[1 : len(host)-1]
 	}
 	return strings.ToLower(host)
 }

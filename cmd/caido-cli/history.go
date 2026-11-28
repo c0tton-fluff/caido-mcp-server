@@ -16,9 +16,9 @@ var historyCmd = &cobra.Command{
 	Long: `List HTTP requests from Caido proxy history.
 
 Examples:
-  caido history
-  caido history -f 'req.host.eq:"target.com"' -n 20
-  caido history --after CURSOR`,
+  caido-cli history
+  caido-cli history -f 'req.host.eq:"target.com"' -n 20
+  caido-cli history --after CURSOR`,
 	RunE: runHistory,
 }
 

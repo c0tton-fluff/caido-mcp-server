@@ -77,8 +77,8 @@ The output of `caido_send_request` includes a `cookieJar` block with `injectedCo
 Every `caido_send_request` / `caido_batch_send` response includes a compact fingerprint so an agent can reason about a response without the full body:
 
 - `title` - HTML `<title>`, if present
-- `redirect` - Location target on a 3xx
-- `cookieNames` - names set via `Set-Cookie` (values are never included)
+- `redirectTarget` - Location target on a 3xx
+- `setCookies` - names set via `Set-Cookie` (values are never included)
 - `wordCount` - body word count, for size/diff comparison
 - `notableHeaders` - non-standard response headers (`Server`, `X-Powered-By`, custom `X-*`). App and flag signal often hides here - check these on every response, including 4xx/5xx.
 
@@ -86,7 +86,7 @@ The fingerprint stays populated even when `includeBody: false`.
 
 ### Revealing sensitive headers
 
-By default, sensitive headers (`Authorization`, `Cookie`, `Set-Cookie`, `Proxy-Authorization`, `X-Api-Key`, `X-Auth-Token`, `X-CSRF-Token`, `X-XSRF-Token`) are replaced with `[REDACTED]` in tool output to avoid leaking credentials into the model context. On an authorized engagement where you need the real values — to analyze or replay a captured authenticated request, or to produce a working `caido_export_curl` PoC — set `CAIDO_ALLOW_SENSITIVE_HEADERS` to a truthy value (`1`, `true`):
+By default, sensitive headers (`Authorization`, `Cookie`, `Set-Cookie`, `Proxy-Authorization`, `X-Api-Key`, `X-Auth-Token`, `X-CSRF-Token`, `X-XSRF-Token`, `X-Amz-Security-Token`, `X-Access-Token`, `X-Session-Token`, `Private-Token`, `Api-Key`, `X-Secret-Key`, `X-Functions-Key`) are replaced with `[REDACTED]` in tool output (and CLI output) to avoid leaking credentials into the model context. On an authorized engagement where you need the real values — to analyze or replay a captured authenticated request, or to produce a working `caido_export_curl` PoC — set `CAIDO_ALLOW_SENSITIVE_HEADERS` to a truthy value (`1`, `true`):
 
 ```json
 {
@@ -263,7 +263,7 @@ Pass it via the `CAIDO_ACCESS_TOKEN` environment variable. No login command need
 **Option B: OAuth device flow**
 
 ```bash
-CAIDO_URL=http://localhost:8080 caido-mcp-server login
+CAIDO_URL=http://127.0.0.1:8080 caido-mcp-server login
 ```
 
 This opens your browser for OAuth authentication and saves the token under `~/.caido-mcp/tokens/`. Then configure your MCP client:
@@ -284,7 +284,9 @@ This opens your browser for OAuth authentication and saves the token under `~/.c
 
 Credentials are stored per instance, keyed by the canonical `CAIDO_URL`, so you can stay
 logged in to several Caido instances at once and switch between them without
-re-authenticating. Run `login` once per instance. An existing
+re-authenticating. Run `login` once per instance (note that `http://localhost:8080` and
+`http://127.0.0.1:8080` are stored under separate per-instance keys, so use the same URL
+in both `login` and your MCP config). An existing
 `~/.caido-mcp/token.json` from an earlier version is migrated automatically the first time
 you use it, so upgrading does not require a fresh login.
 
@@ -736,11 +738,11 @@ go build -o caido-cli ./cmd/caido-cli
 
 ### Usage
 
-Requires authentication - run `caido-mcp-server login` first to store a token. (The CLI reads the stored login token; it does not consume the `CAIDO_ACCESS_TOKEN` env var that the MCP server uses.)
+Requires authentication — either set `CAIDO_ACCESS_TOKEN` (same static access token the MCP server accepts; legacy `CAIDO_PAT` is also accepted) or run `caido-mcp-server login` first to store an OAuth token. Sensitive headers in CLI output are redacted by default; set `CAIDO_ALLOW_SENSITIVE_HEADERS=true` to reveal them.
 
 ```bash
 # Check connection and auth
-caido-cli status -u http://localhost:8080
+caido-cli status -u http://127.0.0.1:8080
 
 # Send structured requests
 caido-cli send GET https://target.com/api/users

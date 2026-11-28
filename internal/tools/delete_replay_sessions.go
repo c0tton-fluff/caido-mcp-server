@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/c0tton-fluff/caido-mcp-server/v4/internal/httputil"
+	"github.com/c0tton-fluff/caido-mcp-server/v4/internal/replay"
 	caido "github.com/caido-community/sdk-go"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -31,6 +33,12 @@ func deleteReplaySessionsHandler(
 		resp, err := client.Replay.DeleteSessions(ctx, input.IDs)
 		if err != nil {
 			return nil, DeleteReplaySessionsOutput{}, fmt.Errorf("delete sessions: %w", err)
+		}
+
+		for _, id := range resp.DeleteReplaySessions.DeletedIds {
+			replay.DefaultCookieStore().Clear(id)
+			httputil.GlobalResponseCache().Clear(id)
+			replay.ResetDefaultSessionIf(id)
 		}
 
 		return nil, DeleteReplaySessionsOutput{

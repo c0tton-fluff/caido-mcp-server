@@ -38,6 +38,14 @@ type BatchResult struct {
 	Request     *httputil.ParsedMessage `json:"request,omitempty"`
 	Response    *httputil.ParsedMessage `json:"response,omitempty"`
 	Error       string                  `json:"error,omitempty"`
+	// FullResponseBody holds the untruncated response body bytes decoded
+	// once from resp.Raw so callers can inspect fingerprints and markers
+	// beyond bodyLimit without re-decoding. Excluded from JSON output.
+	FullResponseBody []byte `json:"-"`
+	// RawSetCookieNames holds cookie names extracted from the unredacted
+	// response headers so callers can populate Fingerprint.SetCookies even
+	// under default sensitive-header redaction. Excluded from JSON output.
+	RawSetCookieNames []string `json:"-"`
 }
 
 // RunBatch sends N requests in parallel through Caido's Replay API.
@@ -78,7 +86,11 @@ func RunBatch(
 		}
 		return results
 	}
-	defer pool.Cleanup(context.WithoutCancel(ctx))
+	defer func() {
+		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+		pool.Cleanup(cctx)
+	}()
 
 	results := make([]BatchResult, n)
 	var wg sync.WaitGroup
@@ -199,20 +211,30 @@ func executeSingle(
 			resp := entry.Request.Response
 			result.StatusCode = resp.StatusCode
 			result.RoundtripMs = resp.RoundtripTime
-			result.Response = httputil.ParseBase64(
-				resp.Raw, true, true, 0, bodyLimit,
-			)
+			if resp.Raw != "" {
+				if rawDecoded, rawErr := base64.StdEncoding.DecodeString(resp.Raw); rawErr == nil {
+					result.Response = httputil.ParseRaw(
+						rawDecoded, true, true, 0, bodyLimit,
+					)
+					_, fullBody, _ := httputil.SplitHeadersBody(rawDecoded)
+					result.FullResponseBody = fullBody
 
-			// Persist Set-Cookie back into the session jar.
-			if br.SessionID != "" {
-				rawDecoded, rawErr := base64.StdEncoding.DecodeString(resp.Raw)
-				if rawErr == nil {
 					setCookies := httputil.ExtractRawSetCookies(rawDecoded)
 					if len(setCookies) > 0 {
-						reqURL := httputil.RequestURL(host, port, useTLS, raw)
-						_ = DefaultCookieStore().SetCookies(
-							br.SessionID, reqURL, setCookies,
-						)
+						names := make([]string, 0, len(setCookies))
+						for _, c := range setCookies {
+							if c != nil && c.Name != "" {
+								names = append(names, c.Name)
+							}
+						}
+						result.RawSetCookieNames = names
+						// Persist Set-Cookie back into the session jar.
+						if br.SessionID != "" {
+							reqURL := httputil.RequestURL(host, port, useTLS, raw)
+							_ = DefaultCookieStore().SetCookies(
+								br.SessionID, reqURL, setCookies,
+							)
+						}
 					}
 				}
 			}

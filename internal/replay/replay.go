@@ -58,6 +58,24 @@ func ResetDefaultSession(newID string) {
 	sessionMu.Unlock()
 }
 
+// CurrentDefaultSession returns the cached default session ID, or "" if
+// none has been created yet. Unlike GetOrCreateSession, it never issues a
+// GraphQL call.
+func CurrentDefaultSession() string {
+	sessionMu.Lock()
+	defer sessionMu.Unlock()
+	return defaultSessionID
+}
+
+// ResetDefaultSessionIf clears the cached default session only when it
+// currently matches id, reporting whether it was cleared.
+func ResetDefaultSessionIf(id string) bool {
+	if id == "" {
+		return false
+	}
+	return swapDefaultSession(id, "")
+}
+
 // swapDefaultSession replaces the cached default session with newID only
 // when it still equals oldID, and reports whether it did. A concurrent Send
 // that already replaced the default wins; the loser keeps its own session
@@ -296,6 +314,9 @@ func PollForEntry(
 			entry, err := client.Replay.GetEntry(ctx, sess.ActiveEntryID, "")
 			if err != nil {
 				return nil, fmt.Errorf("poll entry: %w", err)
+			}
+			if entry != nil && entry.Error != nil && *entry.Error != "" {
+				return nil, fmt.Errorf("replay error: %s", *entry.Error)
 			}
 			if entry != nil && entry.Request != nil &&
 				entry.Request.Response != nil {

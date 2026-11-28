@@ -21,10 +21,10 @@ var rawCmd = &cobra.Command{
 Accepts raw HTTP as argument, from file (-f), or stdin.
 
 Examples:
-  caido raw 'GET /api/users HTTP/1.1\r\nHost: target.com\r\n\r\n'
-  caido raw -f request.txt
-  caido raw -f request.txt --host target.com --port 8443
-  echo -n 'GET / HTTP/1.1\r\nHost: example.com\r\n\r\n' | caido raw -`,
+  caido-cli raw 'GET /api/users HTTP/1.1\r\nHost: target.com\r\n\r\n'
+  caido-cli raw -f request.txt
+  caido-cli raw -f request.txt --host target.com --port 8443
+  echo -n 'GET / HTTP/1.1\r\nHost: example.com\r\n\r\n' | caido-cli raw -`,
 	Args: cobra.MaximumNArgs(1),
 	RunE: runRaw,
 }

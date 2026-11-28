@@ -148,7 +148,7 @@ func TestToolsetsCombineWithRestrictions(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		want := []string{"caido_export_findings", "caido_is_in_scope", "caido_list_findings", "caido_list_scopes"}
+		want := []string{"caido_is_in_scope", "caido_list_findings", "caido_list_scopes"}
 		if got := toolNames(list); !slices.Equal(got, want) || reported != len(list) {
 			t.Fatalf("registered %v (reported %d), want %v", got, reported, want)
 		}

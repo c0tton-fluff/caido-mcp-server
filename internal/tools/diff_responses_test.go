@@ -1,6 +1,7 @@
 package tools_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/c0tton-fluff/caido-mcp-server/v4/internal/testutil"
@@ -126,5 +127,34 @@ func TestDiffResponses_HandlesRequestNotFound(t *testing.T) {
 
 	if !result.IsError {
 		t.Fatalf("expected error when idA is not found")
+	}
+}
+
+func TestDiffResponses_SameSizeDifferentBodyNotIdentical(t *testing.T) {
+	env := testutil.NewMCPTestEnv(t, func(server *mcp.Server, client *caido.Client) {
+		tools.RegisterDiffResponsesTool(server, client)
+	})
+	env.Mock.On("GetRequest", getRequestResponse("req-a", 200, "aaaa"))
+	env.Mock.On("GetRequest", getRequestResponse("req-b", 200, "bbbb"))
+
+	result := env.CallTool(t, "caido_diff_responses", map[string]any{
+		"idA": "req-a",
+		"idB": "req-b",
+	})
+	if result.IsError {
+		t.Fatalf("unexpected error: %v", result.Content)
+	}
+	output := testutil.UnmarshalToolResult[tools.DiffResponsesOutput](t, result)
+	if output.SizeDelta != 0 {
+		t.Errorf("expected sizeDelta 0, got %d", output.SizeDelta)
+	}
+	if output.BodyIdentical {
+		t.Error("expected bodyIdentical false")
+	}
+	if output.Summary == "identical" {
+		t.Fatalf("summary must never be %q when bodyIdentical is false", "identical")
+	}
+	if !strings.Contains(output.Summary, "body content differs (same size)") {
+		t.Errorf("unexpected summary %q", output.Summary)
 	}
 }

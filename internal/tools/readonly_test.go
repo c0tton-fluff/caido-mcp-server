@@ -47,7 +47,7 @@ func TestReadOnlyMode(t *testing.T) {
 	for _, name := range []string{
 		"caido_send_request", "caido_batch_send", "caido_ws_connect",
 		"caido_delete_project", "caido_update_scope", "caido_create_tamper_rule",
-		"caido_select_project", "caido_forward_intercept",
+		"caido_select_project", "caido_forward_intercept", "caido_export_findings",
 	} {
 		if names[name] {
 			t.Errorf("%s must not be exposed in read-only mode", name)

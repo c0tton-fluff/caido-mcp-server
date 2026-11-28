@@ -71,7 +71,7 @@ func runLogin(cmd *cobra.Command, args []string) error {
 
 	fmt.Println()
 	fmt.Println(
-		"You can now use 'caido-mcp serve' " +
+		"You can now use 'caido-mcp-server serve' " +
 			"to start the MCP server.",
 	)
 

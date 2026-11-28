@@ -2,7 +2,10 @@ package httputil
 
 import (
 	"fmt"
+	"net"
 	"net/url"
+	"strconv"
+	"strings"
 )
 
 // DefaultPort returns the default TCP port for an HTTP(S) connection:
@@ -14,6 +17,23 @@ func DefaultPort(useTLS bool) int {
 	return 80
 }
 
+// formatHostPort formats host and port for use in a URL authority, wrapping
+// IPv6 literals in brackets and appending the port only when it is non-zero
+// and non-default for the scheme.
+func formatHostPort(host string, port int, isTLS bool) string {
+	bare := host
+	if strings.HasPrefix(bare, "[") && strings.HasSuffix(bare, "]") {
+		bare = bare[1 : len(bare)-1]
+	}
+	if port != 0 && port != DefaultPort(isTLS) {
+		return net.JoinHostPort(bare, strconv.Itoa(port))
+	}
+	if strings.Contains(bare, ":") {
+		return "[" + bare + "]"
+	}
+	return bare
+}
+
 // RequestURL synthesizes the *url.URL targeted by a raw HTTP request,
 // used for RFC 6265 cookie matching against the session jar.
 func RequestURL(host string, port int, useTLS bool, raw string) *url.URL {
@@ -21,12 +41,15 @@ func RequestURL(host string, port int, useTLS bool, raw string) *url.URL {
 	if useTLS {
 		scheme = "https"
 	}
-	defaultPort := DefaultPort(useTLS)
-	hostHeader := host
-	if port != 0 && port != defaultPort {
-		hostHeader = fmt.Sprintf("%s:%d", host, port)
-	}
+	hostHeader := formatHostPort(host, port, useTLS)
 	target := ExtractPath(raw)
+	lowerTarget := strings.ToLower(target)
+	if strings.HasPrefix(lowerTarget, "http://") || strings.HasPrefix(lowerTarget, "https://") {
+		if u, err := url.Parse(target); err == nil && u.Host != "" {
+			return u
+		}
+		return &url.URL{Scheme: scheme, Host: hostHeader, Path: "/"}
+	}
 	u, err := url.Parse(scheme + "://" + hostHeader + target)
 	if err != nil {
 		return &url.URL{Scheme: scheme, Host: hostHeader, Path: "/"}
@@ -41,11 +64,7 @@ func BuildURL(
 	if isTLS {
 		scheme = "https"
 	}
-	u := fmt.Sprintf("%s://%s", scheme, host)
-	if (isTLS && port != 443) || (!isTLS && port != 80) {
-		u = fmt.Sprintf("%s:%d", u, port)
-	}
-	u += path
+	u := fmt.Sprintf("%s://%s%s", scheme, formatHostPort(host, port, isTLS), path)
 	if query != "" {
 		u += "?" + query
 	}

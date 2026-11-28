@@ -92,6 +92,11 @@ func deleteFindingsHandler(
 				"provide either ids or reporter",
 			)
 		}
+		if len(input.IDs) > 0 && input.Reporter != "" {
+			return nil, DeleteFindingsOutput{}, fmt.Errorf(
+				"provide either ids or reporter, not both",
+			)
+		}
 
 		resp, err := deleteFindingsRaw(
 			ctx, client.GraphQL, input.IDs, input.Reporter,

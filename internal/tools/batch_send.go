@@ -1,9 +1,9 @@
 package tools
 
 import (
+	"bytes"
 	"context"
 	"fmt"
-	"strings"
 
 	"github.com/c0tton-fluff/caido-mcp-server/v4/internal/httputil"
 	"github.com/c0tton-fluff/caido-mcp-server/v4/internal/replay"
@@ -105,8 +105,8 @@ func batchSendHandler(
 		}
 
 		bodyLimit := input.BodyLimit
-		if bodyLimit == 0 {
-			bodyLimit = 2000
+		if bodyLimit <= 0 {
+			bodyLimit = httputil.DefaultBodyLimit
 		}
 		includeBody := false
 		if input.IncludeBody != nil {
@@ -118,13 +118,11 @@ func batchSendHandler(
 		)
 
 		// Enrich each result's fingerprint with response-only details
-		// (status code, title, redirect target, cookie names, word
-		// count) and, when requested, marker-reflection detection. This
-		// runs here rather than inside internal/replay because RunBatch
-		// already applies bodyLimit truncation before returning results,
-		// so title/word-count reflect that same (possibly truncated)
-		// body -- the same limitation the fingerprint itself already has.
-		// Build the summary line from the same pass.
+		// (status code, title, redirect target, cookie names, word count)
+		// and marker-reflection detection against the FULL untruncated body
+		// captured in r.FullResponseBody, and populate SetCookies from the
+		// unredacted cookie names in r.RawSetCookieNames. Build the summary
+		// line from the same pass.
 		results := make([]BatchSendResult, len(rawResults))
 		ok, fail := 0, 0
 		for i, r := range rawResults {
@@ -144,14 +142,21 @@ func batchSendHandler(
 			}
 
 			if r.Response != nil {
+				fullBody := r.FullResponseBody
+				if fullBody == nil && r.Response.Body != "" {
+					fullBody = []byte(r.Response.Body)
+				}
 				if r.Response.Fingerprint != nil {
 					httputil.PopulateResponseDetails(
 						r.Response.Fingerprint, r.StatusCode,
-						r.Response.Headers, []byte(r.Response.Body),
+						r.Response.Headers, fullBody,
 					)
+					if len(r.RawSetCookieNames) > 0 {
+						r.Response.Fingerprint.SetCookies = r.RawSetCookieNames
+					}
 				}
 				if input.Marker != "" {
-					reflected := strings.Contains(r.Response.Body, input.Marker)
+					reflected := bytes.Contains(fullBody, []byte(input.Marker))
 					item.Reflected = &reflected
 				}
 				if !includeBody {
@@ -185,7 +190,7 @@ func RegisterBatchSendTool(
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "caido_batch_send",
 		Title:       "Batch Send Requests",
-		Description: `Send multiple HTTP requests in parallel (max 50). Use for BAC token sweeps, parameter fuzzing, or endpoint sweeps. Returns statusCode, headers, and a response fingerprint per request; body text omitted by default (includeBody:true to include). marker flags reflection per result. Set sessionId per request to auto-inject and persist session cookies. See README "Response fingerprinting" for field details.`,
+		Description: `Send multiple HTTP requests in parallel (max 50). Use for BAC token sweeps, parameter fuzzing, or endpoint sweeps. Returns statusCode, headers, and a response fingerprint per request; body text omitted by default (includeBody:true to include). marker flags reflection per result. Set sessionId per request to auto-inject and persist session cookies.`,
 		InputSchema: schemaFor[BatchSendInput](func(s *jsonschema.Schema) {
 			if p := prop(s, "requests"); p != nil {
 				p.MaxItems = intPtr(maxBatchRequests)

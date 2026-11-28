@@ -44,6 +44,13 @@ func TestParseHost(t *testing.T) {
 		{"http url", "http://example.com", "example.com"},
 		{"https url with port and path", "https://example.com:8443/path", "example.com"},
 		{"mixed case normalized to lower", "HTTPS://Example.COM/Path", "example.com"},
+		{"schemeless host with path", "example.com/path", "example.com"},
+		{"schemeless host with port and path and query", "example.com:8080/path?a=1", "example.com"},
+		{"schemeless host with query", "example.com?a=1", "example.com"},
+		{"schemeless host with fragment", "example.com#section", "example.com"},
+		{"schemeless mixed case with port path query fragment", "Example.COM:8443/api/v1?x=1#top", "example.com"},
+		{"schemeless ipv6 with port and path", "[::1]:8080/path", "::1"},
+		{"schemeless ipv6 with path", "[::1]/path", "::1"},
 	}
 
 	for _, tt := range tests {

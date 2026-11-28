@@ -1,10 +1,8 @@
 package main
 
 import (
-	"context"
 	"fmt"
 	"os"
-	"time"
 
 	"github.com/c0tton-fluff/caido-mcp-server/v4/internal/auth"
 	caido "github.com/caido-community/sdk-go"
@@ -19,14 +17,14 @@ func loadToken(caidoURL string) (*auth.StoredToken, error) {
 	token, err := store.Load()
 	if err != nil {
 		return nil, fmt.Errorf(
-			"no token found for %s - run "+
+			"no token found for %s - set CAIDO_ACCESS_TOKEN or run "+
 				"'caido-mcp-server login --url %s' first: %w",
 			store.ServerURL(), caidoURL, err,
 		)
 	}
 	if token == nil {
 		return nil, fmt.Errorf(
-			"no token found for %s - run "+
+			"no token found for %s - set CAIDO_ACCESS_TOKEN or run "+
 				"'caido-mcp-server login --url %s' first",
 			store.ServerURL(), caidoURL,
 		)
@@ -47,55 +45,48 @@ func getCaidoURL(cmd *cobra.Command) (string, error) {
 	return u, nil
 }
 
-func newClient(cmd *cobra.Command) (*caido.Client, error) {
-	url, err := getCaidoURL(cmd)
+func newStaticClient(caidoURL, token string) (*caido.Client, error) {
+	client, err := caido.NewClient(caido.Options{
+		URL:  caidoURL,
+		Auth: caido.PATAuth(token),
+	})
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("client init: %w", err)
 	}
-	tok, err := loadToken(url)
-	if err != nil {
-		return nil, err
-	}
+	return client, nil
+}
 
-	client, err := caido.NewClient(caido.Options{URL: url})
+func newOAuthClient(caidoURL string, tok *auth.StoredToken) (*caido.Client, error) {
+	client, err := caido.NewClient(caido.Options{URL: caidoURL})
 	if err != nil {
 		return nil, fmt.Errorf("client init: %w", err)
 	}
 	client.SetAccessToken(tok.AccessToken)
 
-	tokenStore, err := auth.NewTokenStore(url)
+	tokenStore, err := auth.NewTokenStore(caidoURL)
 	if err != nil {
 		return nil, fmt.Errorf("token store: %w", err)
 	}
 
-	client.SetTokenRefresher(func(ctx context.Context) (string, error) {
-		t, err := tokenStore.Load()
-		if err != nil || t == nil {
-			return "", nil
-		}
-		if time.Now().Add(5 * time.Minute).Before(t.ExpiresAt) {
-			return t.AccessToken, nil
-		}
-		if t.RefreshToken == "" {
-			return "", fmt.Errorf("token expired, no refresh token")
-		}
-		// Use a bare client without a token refresher to avoid
-		// infinite recursion: the main client's authTransport
-		// calls this closure, so RefreshAndSave must not go
-		// through the same transport.
-		bareClient, err := caido.NewClient(caido.Options{URL: url})
-		if err != nil {
-			return "", fmt.Errorf("refresh client: %w", err)
-		}
-		bareClient.SetAccessToken(t.AccessToken)
-		stored, err := auth.RefreshAndSave(
-			ctx, bareClient, tokenStore, t.RefreshToken,
-		)
-		if err != nil {
-			return "", err
-		}
-		return stored.AccessToken, nil
-	})
+	client.SetTokenRefresher(auth.NewTokenRefresher(caidoURL, tokenStore))
 
 	return client, nil
+}
+
+func newClient(cmd *cobra.Command) (*caido.Client, error) {
+	url, err := getCaidoURL(cmd)
+	if err != nil {
+		return nil, err
+	}
+
+	if token, _ := auth.StaticToken(); token != "" {
+		return newStaticClient(url, token)
+	}
+
+	tok, err := loadToken(url)
+	if err != nil {
+		return nil, err
+	}
+
+	return newOAuthClient(url, tok)
 }

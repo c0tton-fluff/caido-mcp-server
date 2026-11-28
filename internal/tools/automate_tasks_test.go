@@ -408,6 +408,27 @@ func TestAutomateTaskControlTool(t *testing.T) {
 			input:   map[string]any{"action": "frobnicate"},
 			wantErr: true,
 		},
+		{
+			name:     "start nil automateTask returns error",
+			input:    map[string]any{"action": "start", "session_id": "sess-1"},
+			mockOp:   "StartAutomateTask",
+			mockData: map[string]any{"startAutomateTask": map[string]any{"automateTask": nil}},
+			wantErr:  true,
+		},
+		{
+			name:     "pause nil automateTask returns error",
+			input:    map[string]any{"action": "pause", "task_id": "task-1"},
+			mockOp:   "PauseAutomateTask",
+			mockData: map[string]any{"pauseAutomateTask": map[string]any{"automateTask": nil}},
+			wantErr:  true,
+		},
+		{
+			name:     "resume nil automateTask returns error",
+			input:    map[string]any{"action": "resume", "task_id": "task-1"},
+			mockOp:   "ResumeAutomateTask",
+			mockData: map[string]any{"resumeAutomateTask": map[string]any{"automateTask": nil}},
+			wantErr:  true,
+		},
 	}
 
 	for _, tt := range tests {
@@ -438,6 +459,21 @@ func TestAutomateTaskControlTool(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("advertises openWorld annotation", func(t *testing.T) {
+		env := testutil.NewMCPTestEnv(t, func(s *mcp.Server, c *caido.Client) {
+			tools.RegisterAutomateTaskControlTool(s, c)
+		})
+		listed, err := env.MCPClient.ListTools(context.Background(), nil)
+		if err != nil {
+			t.Fatalf("ListTools: %v", err)
+		}
+		if len(listed.Tools) != 1 || listed.Tools[0].Annotations == nil ||
+			listed.Tools[0].Annotations.OpenWorldHint == nil ||
+			!*listed.Tools[0].Annotations.OpenWorldHint {
+			t.Fatalf("expected OpenWorldHint=true on caido_automate_task_control, got %+v", listed.Tools)
+		}
+	})
 }
 
 // TestListTasksTool covers caido_list_tasks.

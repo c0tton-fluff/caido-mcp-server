@@ -31,12 +31,10 @@ func ExtractPath(raw string) string {
 // Comparison is case-insensitive. Body content is not searched.
 func HasHeader(raw, name string) bool {
 	lowerName := strings.ToLower(name)
-	headerEnd := strings.Index(raw, "\r\n\r\n")
-	if headerEnd < 0 {
-		headerEnd = len(raw)
-	}
+	headerBytes, _, _ := SplitHeadersBody([]byte(raw))
+	headerPart := raw[:len(headerBytes)]
 	prefix := lowerName + ":"
-	for line := range strings.SplitSeq(raw[:headerEnd], "\n") {
+	for line := range strings.SplitSeq(headerPart, "\n") {
 		trimmed := strings.TrimSpace(line)
 		if strings.HasPrefix(strings.ToLower(trimmed), prefix) {
 			return true
@@ -63,11 +61,10 @@ func InjectHeader(raw, name, value string) string {
 // http.Cookie pointers from every Set-Cookie header. Returns an empty
 // slice when none are present or the response cannot be parsed.
 func ExtractRawSetCookies(rawResponse []byte) []*http.Cookie {
-	parts := bytes.SplitN(rawResponse, []byte("\r\n\r\n"), 2)
-	if len(parts) == 0 {
+	if len(rawResponse) == 0 {
 		return nil
 	}
-	headerBlock := parts[0]
+	headerBlock, _, _ := SplitHeadersBody(rawResponse)
 
 	reader := bufio.NewReader(bytes.NewReader(headerBlock))
 	if _, err := reader.ReadString('\n'); err != nil && err != io.EOF {

@@ -24,12 +24,28 @@ func escapeSingleQuote(s string) string {
 	return strings.ReplaceAll(s, "'", `'\''`)
 }
 
+func isStandardMethod(method string) bool {
+	if method == "" {
+		return false
+	}
+	for i := 0; i < len(method); i++ {
+		if method[i] < 'A' || method[i] > 'Z' {
+			return false
+		}
+	}
+	return true
+}
+
 func buildCurlCommand(method, url string, headers []httputil.Header, body string) string {
 	var parts []string
 	parts = append(parts, "curl")
 
 	if method != "" && method != "GET" {
-		parts = append(parts, "-X", method)
+		if isStandardMethod(method) {
+			parts = append(parts, "-X", method)
+		} else {
+			parts = append(parts, "-X", fmt.Sprintf("'%s'", escapeSingleQuote(method)))
+		}
 	}
 
 	parts = append(parts, fmt.Sprintf("'%s'", escapeSingleQuote(url)))
@@ -48,7 +64,7 @@ func buildCurlCommand(method, url string, headers []httputil.Header, body string
 	}
 
 	if body != "" {
-		parts = append(parts, "-d", fmt.Sprintf("'%s'", escapeSingleQuote(body)))
+		parts = append(parts, "--data-raw", fmt.Sprintf("'%s'", escapeSingleQuote(body)))
 	}
 
 	return strings.Join(parts, " ")
@@ -68,52 +84,31 @@ func exportCurlHandler(
 
 		resp, err := client.Requests.Get(ctx, input.RequestID)
 		if err != nil {
-			return nil, ExportCurlOutput{
-				Error: fmt.Sprintf("failed to get request: %v", err),
-			}, nil
+			return nil, ExportCurlOutput{}, fmt.Errorf("failed to get request: %w", err)
 		}
 
 		r := resp.Request
 		if r == nil {
-			return nil, ExportCurlOutput{
-				Error: "request not found",
-			}, nil
+			return nil, ExportCurlOutput{}, fmt.Errorf("request not found")
 		}
 
 		decoded, err := base64.StdEncoding.DecodeString(r.Raw)
 		if err != nil {
-			return nil, ExportCurlOutput{
-				Error: fmt.Sprintf("failed to decode raw request: %v", err),
-			}, nil
+			return nil, ExportCurlOutput{}, fmt.Errorf("failed to decode raw request: %w", err)
 		}
 
 		parsed := httputil.ParseRaw(decoded, true, true, 0, 0)
 		if parsed == nil {
-			return nil, ExportCurlOutput{
-				Error: "failed to parse request",
-			}, nil
+			return nil, ExportCurlOutput{}, fmt.Errorf("failed to parse request")
 		}
 
-		method := r.Method
-		scheme := "http"
-		if r.IsTls {
-			scheme = "https"
+		port := r.Port
+		if port == 0 {
+			port = httputil.DefaultPort(r.IsTls)
 		}
+		targetURL := httputil.BuildURL(r.IsTls, r.Host, port, r.Path, r.Query)
 
-		hostPort := r.Host
-		defaultPort := httputil.DefaultPort(r.IsTls)
-		if r.Port != 0 && r.Port != defaultPort {
-			hostPort = fmt.Sprintf("%s:%d", r.Host, r.Port)
-		}
-
-		path := r.Path
-		if r.Query != "" {
-			path = path + "?" + r.Query
-		}
-
-		url := fmt.Sprintf("%s://%s%s", scheme, hostPort, path)
-
-		curl := buildCurlCommand(method, url, parsed.Headers, parsed.Body)
+		curl := buildCurlCommand(r.Method, targetURL, parsed.Headers, parsed.Body)
 
 		return nil, ExportCurlOutput{Curl: curl}, nil
 	}

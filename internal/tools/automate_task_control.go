@@ -43,6 +43,11 @@ func automateTaskControlHandler(
 			if err != nil {
 				return nil, AutomateTaskControlOutput{}, err
 			}
+			if resp.StartAutomateTask.AutomateTask == nil {
+				return nil, AutomateTaskControlOutput{}, fmt.Errorf(
+					"start automate task returned no task",
+				)
+			}
 			return nil, AutomateTaskControlOutput{
 				Action: "start",
 				TaskID: resp.StartAutomateTask.AutomateTask.Id,
@@ -60,6 +65,11 @@ func automateTaskControlHandler(
 			if err != nil {
 				return nil, AutomateTaskControlOutput{}, err
 			}
+			if resp.PauseAutomateTask.AutomateTask == nil {
+				return nil, AutomateTaskControlOutput{}, fmt.Errorf(
+					"pause automate task returned no task",
+				)
+			}
 			return nil, AutomateTaskControlOutput{
 				Action: "pause",
 				TaskID: resp.PauseAutomateTask.AutomateTask.Id,
@@ -76,6 +86,11 @@ func automateTaskControlHandler(
 			)
 			if err != nil {
 				return nil, AutomateTaskControlOutput{}, err
+			}
+			if resp.ResumeAutomateTask.AutomateTask == nil {
+				return nil, AutomateTaskControlOutput{}, fmt.Errorf(
+					"resume automate task returned no task",
+				)
 			}
 			return nil, AutomateTaskControlOutput{
 				Action: "resume",
@@ -124,6 +139,6 @@ func RegisterAutomateTaskControlTool(
 				p.Enum = []any{"start", "pause", "resume", "cancel"}
 			}
 		}),
-		Annotations: writeAnn(false, false, false),
+		Annotations: writeAnn(false, false, true),
 	}, automateTaskControlHandler(client))
 }

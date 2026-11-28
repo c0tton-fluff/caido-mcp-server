@@ -446,3 +446,31 @@ func TestGetRequest_RejectsUnknownBodyEncoding(t *testing.T) {
 		t.Errorf("error does not name bodyEncoding: %s", text.Text)
 	}
 }
+
+func TestGetRequest_ClampsNegativeBodyLimitAndOffset(t *testing.T) {
+	env := testutil.NewMCPTestEnv(t, func(server *mcp.Server, client *caido.Client) {
+		tools.RegisterGetRequestTool(server, client)
+	})
+	longBody := strings.Repeat("B", 2500)
+	env.Mock.On("GetRequest", testutil.GetRequestFullResponse("req-neg", longBody))
+
+	result := env.CallTool(t, "caido_get_request", map[string]any{
+		"ids":        []string{"req-neg"},
+		"include":    []string{"responseBody"},
+		"bodyLimit":  -50,
+		"bodyOffset": -10,
+	})
+	if result.IsError {
+		t.Fatalf("unexpected error: %v", result.Content)
+	}
+	out := testutil.UnmarshalToolResult[tools.GetRequestOutput](t, result)
+	if out.Response == nil {
+		t.Fatal("expected response")
+	}
+	if len(out.Response.Body) != 2000 {
+		t.Errorf("negative bodyLimit should clamp to 2000, got len %d", len(out.Response.Body))
+	}
+	if !out.Response.Truncated {
+		t.Error("expected response to be truncated at DefaultBodyLimit")
+	}
+}

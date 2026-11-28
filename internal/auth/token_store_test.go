@@ -2,8 +2,11 @@ package auth
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -422,6 +425,73 @@ func TestTokenStore_NoLegacyTokenIsNotAnError(t *testing.T) {
 func TestNewTokenStore_RejectsEmptyServerURL(t *testing.T) {
 	if _, err := NewTokenStore(""); err == nil {
 		t.Error("NewTokenStore(\"\") = nil error, want an error")
+	}
+}
+
+func TestTokenStore_ConcurrentSave(t *testing.T) {
+	store := newTestStore(t, t.TempDir(), "http://127.0.0.1:8080")
+
+	const (
+		goroutines = 16
+		iterations = 10
+	)
+
+	var wg sync.WaitGroup
+	errCh := make(chan error, goroutines*iterations)
+	start := make(chan struct{})
+
+	for g := range goroutines {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			<-start
+			for i := range iterations {
+				tok := &StoredToken{
+					AccessToken:  fmt.Sprintf("access-%d-%d", id, i),
+					RefreshToken: fmt.Sprintf("refresh-%d-%d", id, i),
+					ExpiresAt:    time.Date(2030, 6, 15, 12, 30, 45, 0, time.UTC),
+				}
+				if err := store.Save(tok); err != nil {
+					errCh <- fmt.Errorf("goroutine %d iter %d Save: %w", id, i, err)
+					return
+				}
+				loaded, err := store.Load()
+				if err != nil {
+					errCh <- fmt.Errorf("goroutine %d iter %d Load: %w", id, i, err)
+					return
+				}
+				if loaded == nil || !strings.HasPrefix(loaded.AccessToken, "access-") {
+					errCh <- fmt.Errorf("goroutine %d iter %d Load = %+v, want valid token", id, i, loaded)
+					return
+				}
+			}
+		}(g)
+	}
+
+	close(start)
+	wg.Wait()
+	close(errCh)
+
+	for err := range errCh {
+		t.Error(err)
+	}
+
+	got, err := store.Load()
+	if err != nil || got == nil {
+		t.Fatalf("final Load: token=%v err=%v", got, err)
+	}
+	if !strings.HasPrefix(got.AccessToken, "access-") {
+		t.Errorf("final AccessToken = %q, want prefix %q", got.AccessToken, "access-")
+	}
+
+	entries, err := os.ReadDir(store.tokensDir())
+	if err != nil {
+		t.Fatalf("ReadDir(%q): %v", store.tokensDir(), err)
+	}
+	for _, entry := range entries {
+		if strings.HasSuffix(entry.Name(), ".tmp") {
+			t.Errorf("leftover temp file in tokens dir: %s", entry.Name())
+		}
 	}
 }
 

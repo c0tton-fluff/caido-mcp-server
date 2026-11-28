@@ -122,7 +122,7 @@ func runServe(cmd *cobra.Command, args []string) error {
 	var client *caido.Client
 
 	authMode := "OAuth (stored login)"
-	token, tokenSource := staticToken()
+	token, tokenSource := auth.StaticToken()
 	if token != "" {
 		authMode = "static access token (" + tokenSource + ")"
 		client, err = caido.NewClient(caido.Options{
@@ -147,7 +147,7 @@ func runServe(cmd *cobra.Command, args []string) error {
 		client.SetAccessToken(token)
 
 		client.SetTokenRefresher(
-			makeTokenRefresher(client, tokenStore),
+			auth.NewTokenRefresher(caidoURL, tokenStore),
 		)
 	}
 
@@ -168,21 +168,6 @@ func runServe(cmd *cobra.Command, args []string) error {
 	}
 
 	return nil
-}
-
-// staticToken returns the Caido GraphQL access token from the environment,
-// preferring CAIDO_ACCESS_TOKEN and falling back to the legacy CAIDO_PAT. The second
-// return value names the variable the token was read from ("" if neither set).
-func staticToken() (token, source string) {
-	if t := os.Getenv("CAIDO_ACCESS_TOKEN"); t != "" {
-		return t, "CAIDO_ACCESS_TOKEN"
-	}
-	if t := os.Getenv("CAIDO_PAT"); t != "" {
-		fmt.Fprintln(os.Stderr,
-			"warning: CAIDO_PAT is deprecated; rename it to CAIDO_ACCESS_TOKEN")
-		return t, "CAIDO_PAT"
-	}
-	return "", ""
 }
 
 // logStartup prints a startup banner to stderr. It must never write to
@@ -212,34 +197,6 @@ func logStartup(
 	}
 	fmt.Fprintln(os.Stderr,
 		"  Transport:  stdio (ready, waiting for MCP client)")
-}
-
-// makeTokenRefresher creates the auto-refresh callback.
-func makeTokenRefresher(
-	client *caido.Client, tokenStore *auth.TokenStore,
-) caido.TokenRefreshFunc {
-	return func(ctx context.Context) (string, error) {
-		stored, err := tokenStore.Load()
-		if err != nil || stored == nil {
-			return "", nil
-		}
-		if !tokenStore.IsExpired(stored) {
-			return stored.AccessToken, nil
-		}
-		if stored.RefreshToken == "" {
-			return "", fmt.Errorf(
-				"token expired, no refresh token",
-			)
-		}
-
-		refreshed, err := auth.RefreshAndSave(
-			ctx, client, tokenStore, stored.RefreshToken,
-		)
-		if err != nil {
-			return "", err
-		}
-		return refreshed.AccessToken, nil
-	}
 }
 
 // getTokenAndStore retrieves the access token for caidoURL and returns the

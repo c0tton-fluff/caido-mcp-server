@@ -28,7 +28,7 @@ type RaceRequestInput struct {
 // RaceWindowSendInput is the input for the race_window_send tool.
 type RaceWindowSendInput struct {
 	Host      string             `json:"host" jsonschema:"required,Target host (no scheme)"`
-	Port      int                `json:"port,omitempty" jsonschema:"Target port (default 443)"`
+	Port      int                `json:"port,omitempty" jsonschema:"Target port (default based on TLS)"`
 	Tls       *bool              `json:"tls,omitempty" jsonschema:"Use TLS (default true)"`
 	Requests  []RaceRequestInput `json:"requests" jsonschema:"required,Raw requests to fire together (1..50)"`
 	BodyLimit int                `json:"bodyLimit,omitempty" jsonschema:"Response body byte limit (default 4096, max 65536)"`
@@ -97,15 +97,13 @@ func buildRaceSend(input RaceWindowSendInput) (raceattack.Target, []raceattack.R
 			"requests must contain 1..50 items, got %d", n,
 		)
 	}
-	port := input.Port
-	if port == 0 {
-		// Intentionally defaults to 443 regardless of TLS (TLS-unaware); does
-		// not use httputil.DefaultPort so behavior is unchanged for now.
-		port = 443
-	}
 	useTLS := true
 	if input.Tls != nil {
 		useTLS = *input.Tls
+	}
+	port := input.Port
+	if port == 0 {
+		port = httputil.DefaultPort(useTLS)
 	}
 	reqs := make([]raceattack.Request, n)
 	for i, r := range input.Requests {

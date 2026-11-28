@@ -119,3 +119,39 @@ func TestResponseCache_Copy(t *testing.T) {
 		t.Fatalf("copy from an unknown session must be a no-op, got %+v", got)
 	}
 }
+
+func TestResponseCacheClearAll(t *testing.T) {
+	cache := &ResponseCache{entries: make(map[string]ResponseDigest)}
+	d := ResponseDigest{StatusCode: 200, BodyHash: 123, BodySize: 10}
+
+	cache.GetAndSet("sess-1", d)
+	cache.GetAndSet("sess-2", d)
+	cache.ClearAll()
+
+	if got := cache.GetAndSet("sess-1", d); got != nil {
+		t.Fatalf("sess-1: expected nil after ClearAll, got %+v", got)
+	}
+	if got := cache.GetAndSet("sess-2", d); got != nil {
+		t.Fatalf("sess-2: expected nil after ClearAll, got %+v", got)
+	}
+}
+
+func TestResponseCacheSameStatusAndSizeDifferentBody(t *testing.T) {
+	cache := &ResponseCache{entries: make(map[string]ResponseDigest)}
+
+	cache.GetAndSet("sess-1", ResponseDigest{StatusCode: 200, BodyHash: HashBody([]byte("aaaa")), BodySize: 4})
+	got := cache.GetAndSet("sess-1", ResponseDigest{StatusCode: 200, BodyHash: HashBody([]byte("bbbb")), BodySize: 4})
+	if got == nil {
+		t.Fatal("expected diff result")
+	}
+	if got.Same {
+		t.Fatal("expected same=false when body hash differs")
+	}
+	if got.StatusChange != "" || got.SizeChange != "" {
+		t.Errorf("unexpected status/size change: %+v", got)
+	}
+	wantSummary := "changed: body content differs (same status and size)"
+	if got.Summary != wantSummary {
+		t.Fatalf("Summary = %q, want %q", got.Summary, wantSummary)
+	}
+}

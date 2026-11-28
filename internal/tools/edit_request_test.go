@@ -1,6 +1,8 @@
 package tools
 
 import (
+	"encoding/base64"
+	"net/url"
 	"strconv"
 	"strings"
 	"testing"
@@ -281,4 +283,116 @@ func TestEditRequestIdenticalBodyKeepsHeaders(t *testing.T) {
 	if len(second.Response.Headers) == 0 {
 		t.Error("headers must be kept on a body-identical diff")
 	}
+}
+
+func TestEditRequestEmptyBodyClearsAndOversizedBodyRejected(t *testing.T) {
+	t.Run("empty string body clears original body", func(t *testing.T) {
+		replay.ResetDefaultSession("")
+		httputil.GlobalResponseCache().Clear("clear-body-sess")
+		t.Cleanup(func() {
+			replay.ResetDefaultSession("")
+			httputil.GlobalResponseCache().Clear("clear-body-sess")
+		})
+
+		origRaw := "POST /submit HTTP/1.1\r\nHost: example.com\r\nContent-Length: 13\r\n\r\noriginal body"
+		getReq := testutil.GetRequestFullResponse("req-post", "resp")
+		getReq["request"].(map[string]any)["raw"] = base64.StdEncoding.EncodeToString([]byte(origRaw))
+
+		env := testutil.NewMCPTestEnv(t, func(s *mcp.Server, c *caido.Client) {
+			RegisterEditRequestTool(s, c)
+		})
+		env.Mock.On("GetRequest", getReq)
+		env.Mock.On("GetReplaySession", testutil.GetReplaySessionResponse("clear-body-sess", "e1"))
+		env.Mock.On("UpdateReplayEntryDraft", testutil.UpdateReplayEntryDraftResponse("e1"))
+		env.Mock.On("StartReplayTask", testutil.StartReplayTaskResponse())
+		env.Mock.On("GetReplaySession", testutil.GetReplaySessionResponse("clear-body-sess", "e2"))
+		env.Mock.On("GetReplayEntry", testutil.GetReplayEntryResponse("e2", "r2", 200, "ok"))
+
+		result := env.CallTool(t, "caido_edit_request", map[string]any{
+			"requestId": "req-post",
+			"sessionId": "clear-body-sess",
+			"body":      "",
+		})
+		if result.IsError {
+			t.Fatalf("unexpected error: %v", result.Content)
+		}
+		input, _ := env.Mock.LastVariables("UpdateReplayEntryDraft")["input"].(map[string]any)
+		httpIn, _ := input["http"].(map[string]any)
+		b64, _ := httpIn["raw"].(string)
+		sent, err := base64.StdEncoding.DecodeString(b64)
+		if err != nil {
+			t.Fatalf("decode draft raw: %v", err)
+		}
+		if strings.Contains(string(sent), "original body") {
+			t.Errorf("empty body should have cleared original body, got %q", string(sent))
+		}
+		if strings.Contains(string(sent), "Content-Length") {
+			t.Errorf("empty body should strip Content-Length, got %q", string(sent))
+		}
+	})
+
+	t.Run("oversized body rejected without fetching request", func(t *testing.T) {
+		env := testutil.NewMCPTestEnv(t, func(s *mcp.Server, c *caido.Client) {
+			RegisterEditRequestTool(s, c)
+		})
+		result := env.CallTool(t, "caido_edit_request", map[string]any{
+			"requestId": "req-src",
+			"body":      strings.Repeat("x", maxRawRequestBytes+1),
+		})
+		if !result.IsError {
+			t.Fatal("expected error for oversized body")
+		}
+		if env.Mock.Calls("GetRequest") != 0 {
+			t.Fatal("must reject oversized body before fetching source request")
+		}
+	})
+
+	t.Run("populates response fingerprint and persists Set-Cookie", func(t *testing.T) {
+		const sid = "edit-fp-sess"
+		httputil.GlobalResponseCache().Clear(sid)
+		replay.DefaultCookieStore().Clear(sid)
+		t.Cleanup(func() {
+			httputil.GlobalResponseCache().Clear(sid)
+			replay.DefaultCookieStore().Clear(sid)
+		})
+
+		rawResp := base64.StdEncoding.EncodeToString([]byte(
+			"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nSet-Cookie: edit_sid=xyz; Path=/\r\n\r\n<title>Edited</title>hello world",
+		))
+		entryResp := testutil.GetReplayEntryResponse("e2", "r2", 200, "")
+		entryResp["replayEntry"].(map[string]any)["request"].(map[string]any)["response"].(map[string]any)["raw"] = rawResp
+
+		env := testutil.NewMCPTestEnv(t, func(s *mcp.Server, c *caido.Client) {
+			RegisterEditRequestTool(s, c)
+		})
+		env.Mock.On("GetRequest", testutil.GetRequestFullResponse("req-src", "orig"))
+		env.Mock.On("GetReplaySession", testutil.GetReplaySessionResponse(sid, "e1"))
+		env.Mock.On("UpdateReplayEntryDraft", testutil.UpdateReplayEntryDraftResponse("e1"))
+		env.Mock.On("StartReplayTask", testutil.StartReplayTaskResponse())
+		env.Mock.On("GetReplaySession", testutil.GetReplaySessionResponse(sid, "e2"))
+		env.Mock.On("GetReplayEntry", entryResp)
+
+		result := env.CallTool(t, "caido_edit_request", map[string]any{
+			"requestId": "req-src",
+			"sessionId": sid,
+		})
+		if result.IsError {
+			t.Fatalf("unexpected error: %v", result.Content)
+		}
+		out := testutil.UnmarshalToolResult[SendRequestOutput](t, result)
+		if out.Response == nil || out.Response.Fingerprint == nil {
+			t.Fatalf("expected fingerprint, got %+v", out.Response)
+		}
+		fp := out.Response.Fingerprint
+		if fp.Title != "Edited" {
+			t.Errorf("title = %q, want Edited", fp.Title)
+		}
+		if len(fp.SetCookies) != 1 || fp.SetCookies[0] != "edit_sid" {
+			t.Errorf("setCookies = %v, want [edit_sid]", fp.SetCookies)
+		}
+		u, _ := url.Parse("https://example.com/")
+		if got := replay.DefaultCookieStore().Cookies(sid, u); len(got) != 1 || got[0].Name != "edit_sid" {
+			t.Errorf("expected Set-Cookie persisted to session jar, got %+v", got)
+		}
+	})
 }

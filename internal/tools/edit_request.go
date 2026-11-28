@@ -19,7 +19,7 @@ type EditRequestInput struct {
 	Path          string            `json:"path,omitempty" jsonschema:"Override request path"`
 	SetHeaders    map[string]string `json:"setHeaders,omitempty" jsonschema:"Headers to add or replace"`
 	RemoveHeaders []string          `json:"removeHeaders,omitempty" jsonschema:"Headers to remove"`
-	Body          string            `json:"body,omitempty" jsonschema:"Override request body"`
+	Body          *string           `json:"body,omitempty" jsonschema:"Override request body (empty string clears it)"`
 	Host          string            `json:"host,omitempty" jsonschema:"Override target host"`
 	Port          int               `json:"port,omitempty" jsonschema:"Override target port"`
 	TLS           *bool             `json:"tls,omitempty" jsonschema:"Override TLS setting"`
@@ -128,6 +128,11 @@ func editRequestHandler(
 		if input.RequestID == "" {
 			return nil, SendRequestOutput{}, fmt.Errorf("requestId is required")
 		}
+		if input.Body != nil {
+			if err := checkRawSize("body", *input.Body); err != nil {
+				return nil, SendRequestOutput{}, err
+			}
+		}
 
 		resp, err := client.Requests.Get(ctx, input.RequestID)
 		if err != nil {
@@ -165,8 +170,8 @@ func editRequestHandler(
 			raw = removeHeader(raw, name)
 		}
 
-		if input.Body != "" {
-			raw = replaceBody(raw, input.Body)
+		if input.Body != nil {
+			raw = replaceBody(raw, *input.Body)
 		}
 
 		host := r.Host
@@ -235,44 +240,15 @@ func editRequestHandler(
 				entry.Request.Raw, true, false, 0, 0,
 			)
 			if entry.Request.Response != nil {
-				resp := entry.Request.Response
-				output.StatusCode = resp.StatusCode
-				output.RoundtripMs = resp.RoundtripTime
-
-				bodyLimit := input.BodyLimit
-				if bodyLimit == 0 {
-					headersOnly := httputil.ParseBase64(resp.Raw, true, false, 0, 0)
-					if headersOnly != nil && headersOnly.Fingerprint != nil {
-						bodyLimit = httputil.AdaptiveBodyLimit(*headersOnly.Fingerprint, 0)
-					} else {
-						bodyLimit = httputil.DefaultBodyLimit
-					}
-				}
-
-				output.Response = httputil.ParseBase64(
-					resp.Raw, true, true, input.BodyOffset, bodyLimit,
-				)
-
-				if output.Response != nil {
-					digest := httputil.ResponseDigest{
-						StatusCode: resp.StatusCode,
-						BodyHash:   httputil.HashBody([]byte(output.Response.Body)),
-						BodySize:   output.Response.BodySize,
-					}
-					diff := httputil.GlobalResponseCache().GetAndSet(sessionID, digest)
-					if diff != nil {
-						output.Diff = diff
-						if diff.Same {
-							// The digest hashes status + body only, so "Same"
-							// proves the BODY repeated, not the headers. Clear
-							// the (large) body to save context, but keep headers
-							// -- a header can appear or change on a byte-identical
-							// body and is exactly the signal a body-only dedup
-							// must not hide (same as send_request).
-							output.Response.Body = ""
-						}
-					}
-				}
+				reqURL := httputil.RequestURL(host, port, useTLS, raw)
+				processReplayResponse(entry.Request.Response, &output, responseProcessOpts{
+					sessionID:   sessionID,
+					bodyLimit:   input.BodyLimit,
+					bodyOffset:  input.BodyOffset,
+					includeBody: true,
+					useJar:      true,
+					reqURL:      reqURL,
+				})
 			}
 		}
 

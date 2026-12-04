@@ -631,10 +631,7 @@ func TestOOBWaitSubscriptionCatchupDedupAndRedaction(t *testing.T) {
 		events := make([]string, 0, 2)
 		var mu sync.Mutex
 		srv := newSubTestServer(t, func(conn *websocket.Conn, subID string) {
-			mu.Lock()
-			events = append(events, "subscribed")
-			mu.Unlock()
-			// Small delay before emitting match to let catch-up run too.
+			// Small delay before emitting match so catch-up runs too.
 			time.Sleep(15 * time.Millisecond)
 			_ = conn.WriteJSON(map[string]any{
 				"id":   subID,
@@ -648,14 +645,19 @@ func TestOOBWaitSubscriptionCatchupDedupAndRedaction(t *testing.T) {
 				},
 			})
 		})
-		// Wrap server handler to record when ListOOBInteractions arrives.
+		// Wrap server handler to record the happens-before order between the
+		// synchronous WS handshake (/ws/graphql -> connection_ack) and the
+		// subsequent HTTP catch-up query. (Recording after server-side ReadJSON
+		// of the fire-and-forget subscribe frame races with the HTTP goroutine.)
 		origHandler := srv.server.Config.Handler
 		srv.server.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path != "/ws/graphql" {
-				mu.Lock()
+			mu.Lock()
+			if r.URL.Path == "/ws/graphql" {
+				events = append(events, "ws_subscribe")
+			} else {
 				events = append(events, "catchup")
-				mu.Unlock()
 			}
+			mu.Unlock()
 			origHandler.ServeHTTP(w, r)
 		})
 		srv.mock.On("ListOOBInteractions", map[string]any{
@@ -676,8 +678,88 @@ func TestOOBWaitSubscriptionCatchupDedupAndRedaction(t *testing.T) {
 		}
 		mu.Lock()
 		defer mu.Unlock()
-		if len(events) < 2 || events[0] != "subscribed" || events[1] != "catchup" {
-			t.Fatalf("order = %v, want [subscribed catchup]", events)
+		if len(events) < 2 || events[0] != "ws_subscribe" || events[1] != "catchup" {
+			t.Fatalf("order = %v, want [ws_subscribe catchup]", events)
+		}
+	})
+
+	t.Run("multi-page catch-up pages until match and passes endCursor", func(t *testing.T) {
+		srv := newSubTestServer(t, nil)
+		srv.mock.On("ListOOBInteractions", map[string]any{
+			"oobInteractions": map[string]any{
+				"count": map[string]any{"value": 2},
+				"edges": []map[string]any{
+					oobNodeFixture("1", "ssrf-0000", "HTTP", 999, "GET /old HTTP/1.1\r\n\r\n", nil, nil),
+				},
+				"pageInfo": map[string]any{"hasNextPage": true, "endCursor": "cur-p1"},
+			},
+		})
+		srv.mock.On("ListOOBInteractions", map[string]any{
+			"oobInteractions": map[string]any{
+				"count": map[string]any{"value": 2},
+				"edges": []map[string]any{
+					oobNodeFixture("2", "ssrf-aaaa", "HTTP", 1005, "GET /hit HTTP/1.1\r\n\r\n", nil, nil),
+				},
+				"pageInfo": map[string]any{"hasNextPage": false, "endCursor": "cur-p2"},
+			},
+		})
+
+		session := srv.mcpSession(t, tools.Options{})
+		res := callMCPTool(t, session, "caido_oob_wait", map[string]any{
+			"since":      1000,
+			"tag":        "ssrf",
+			"untilCount": 1,
+			"waitMs":     2000,
+		})
+		if res.IsError {
+			t.Fatalf("unexpected error: %s", contentText(res))
+		}
+		out := testutil.UnmarshalToolResult[tools.OOBWaitOutput](t, res)
+		if out.TimedOut {
+			t.Fatal("expected timedOut=false")
+		}
+		if len(out.Interactions) != 1 || out.Interactions[0].ID != "2" {
+			t.Fatalf("got %+v, want single interaction id=2", out.Interactions)
+		}
+		if calls := srv.mock.Calls("ListOOBInteractions"); calls != 2 {
+			t.Fatalf("ListOOBInteractions calls = %d, want 2", calls)
+		}
+		if after := srv.mock.LastVariables("ListOOBInteractions")["after"]; after != "cur-p1" {
+			t.Fatalf("second request after = %v, want cur-p1", after)
+		}
+	})
+
+	t.Run("stops paging early when page 1 satisfies untilCount", func(t *testing.T) {
+		srv := newSubTestServer(t, nil)
+		srv.mock.On("ListOOBInteractions", map[string]any{
+			"oobInteractions": map[string]any{
+				"count": map[string]any{"value": 2},
+				"edges": []map[string]any{
+					oobNodeFixture("1", "ssrf-1111", "DNS", 1005, "dns", nil, nil),
+				},
+				"pageInfo": map[string]any{"hasNextPage": true, "endCursor": "cur-p1"},
+			},
+		})
+
+		session := srv.mcpSession(t, tools.Options{})
+		res := callMCPTool(t, session, "caido_oob_wait", map[string]any{
+			"since":      1000,
+			"tag":        "ssrf",
+			"untilCount": 1,
+			"waitMs":     2000,
+		})
+		if res.IsError {
+			t.Fatalf("unexpected error: %s", contentText(res))
+		}
+		out := testutil.UnmarshalToolResult[tools.OOBWaitOutput](t, res)
+		if out.TimedOut {
+			t.Fatal("expected timedOut=false")
+		}
+		if len(out.Interactions) != 1 || out.Interactions[0].ID != "1" {
+			t.Fatalf("got %+v, want single interaction id=1", out.Interactions)
+		}
+		if calls := srv.mock.Calls("ListOOBInteractions"); calls != 1 {
+			t.Fatalf("ListOOBInteractions calls = %d, want 1", calls)
 		}
 	})
 }

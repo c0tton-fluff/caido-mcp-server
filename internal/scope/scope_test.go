@@ -102,3 +102,86 @@ func TestDecide(t *testing.T) {
 		})
 	}
 }
+
+func TestIPv6ScopeParity(t *testing.T) {
+	t.Run("ParseHost extracts IPv6 forms", func(t *testing.T) {
+		tests := []struct {
+			name string
+			raw  string
+			want string
+		}{
+			{"bare ipv6", "2001:db8::1", "2001:db8::1"},
+			{"bare ipv6 uppercase", "2001:0DB8::1", "2001:0db8::1"},
+			{"bracketed ipv6", "[2001:0db8::1]", "2001:0db8::1"},
+			{"bracketed ipv6 with port", "[2001:db8::1]:8443", "2001:db8::1"},
+			{"ipv6 url with port and path", "https://[2001:0db8::1]:8443/api/v1?x=1", "2001:0db8::1"},
+			{"loopback ipv6 url", "http://[::1]/", "::1"},
+		}
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				if got := ParseHost(tt.raw); got != tt.want {
+					t.Errorf("ParseHost(%q) = %q, want %q", tt.raw, got, tt.want)
+				}
+			})
+		}
+	})
+
+	t.Run("MatchGlob canonical IPv6 and brackets", func(t *testing.T) {
+		tests := []struct {
+			name string
+			host string
+			glob string
+			want bool
+		}{
+			{"canonical equals bare", "2001:db8::1", "2001:db8::1", true},
+			{"leading zero vs canonical", "2001:0db8::1", "2001:db8::1", true},
+			{"expanded zero groups vs bracketed", "2001:db8:0:0::1", "[2001:0db8::1]", true},
+			{"bracketed host vs expanded glob", "[2001:0db8::1]", "2001:db8:0:0:0:0:0:1", true},
+			{"loopback expanded vs ::1", "0:0:0:0:0:0:0:1", "[::1]", true},
+			{"different ipv6 rejected", "2001:db8::2", "[2001:db8::1]", false},
+			{"wildcard prefix matches canonical", "2001:db8::1", "2001:db8:*", true},
+			{"wildcard prefix matches uncanonical", "2001:0db8::1", "2001:db8:*", true},
+			{"bracketed wildcard prefix matches", "2001:db8::99", "[2001:db8:*]", true},
+			{"wildcard prefix rejects other net", "2001:db9::1", "2001:db8:*", false},
+			{"empty brackets glob never matches", "2001:db8::1", "[]", false},
+			{"ipv6 prefix lookalike rejected", "2001:db8::1.evil.com", "2001:db8::1", false},
+		}
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				if got := MatchGlob(tt.host, tt.glob); got != tt.want {
+					t.Errorf("MatchGlob(%q, %q) = %v, want %v", tt.host, tt.glob, got, tt.want)
+				}
+			})
+		}
+	})
+
+	t.Run("Decide with IPv6 allowlist and denylist precedence", func(t *testing.T) {
+		v6Scope := Scope{
+			ID:        "v6",
+			Name:      "ipv6-net",
+			Allowlist: []string{"2001:db8:*", "[::1]"},
+			Denylist:  []string{"[2001:0db8::1]", "2001:db8:dead::*"},
+		}
+		tests := []struct {
+			name      string
+			rawTarget string
+			want      bool
+			wantRule  string
+		}{
+			{"bare ipv6 in prefix allowed", "2001:db8::42", true, "2001:db8:*"},
+			{"url with port allowed", "https://[2001:db8::42]:8443/health", true, "2001:db8:*"},
+			{"bracketed loopback allowed", "[0:0:0:0:0:0:0:1]:8080", true, "[::1]"},
+			{"denied via canonical equivalence despite allowlist", "https://[2001:db8:0:0::1]:443/admin", false, "[2001:0db8::1]"},
+			{"denied via wildcard denylist", "2001:db8:dead::beef", false, "2001:db8:dead::*"},
+			{"outside allowlist rejected", "https://[2001:db9::1]:443/", false, ""},
+		}
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				v := Decide([]Scope{v6Scope}, ParseHost(tt.rawTarget))
+				if v.InScope != tt.want || v.Rule != tt.wantRule {
+					t.Fatalf("Decide(%q) = %+v, want inScope=%v rule=%q", tt.rawTarget, v, tt.want, tt.wantRule)
+				}
+			})
+		}
+	})
+}

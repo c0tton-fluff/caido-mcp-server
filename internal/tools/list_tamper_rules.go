@@ -4,10 +4,53 @@ import (
 	"context"
 	"strings"
 
+	gql "github.com/Khan/genqlient/graphql"
 	caido "github.com/caido-community/sdk-go"
-	gen "github.com/caido-community/sdk-go/graphql"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
+
+const listTamperRuleCollectionsQuery = `query ListTamperRuleCollections {
+  tamperRuleCollections {
+    id
+    name
+    rules {
+      id
+      name
+      enable { rank }
+      section { __typename }
+      condition {
+        __typename
+        ... on HTTPQL { code }
+        ... on StreamQL { code }
+      }
+      sources
+    }
+  }
+}`
+
+type listTamperRuleCollectionsResp struct {
+	TamperRuleCollections []struct {
+		ID    string `json:"id"`
+		Name  string `json:"name"`
+		Rules []struct {
+			ID     string `json:"id"`
+			Name   string `json:"name"`
+			Enable *struct {
+				Rank string `json:"rank"`
+			} `json:"enable"`
+			Section *struct {
+				Typename string `json:"__typename"`
+			} `json:"section"`
+			Condition *tamperRuleCondition `json:"condition"`
+			Sources   []string             `json:"sources"`
+		} `json:"rules"`
+	} `json:"tamperRuleCollections"`
+}
+
+type tamperRuleCondition struct {
+	Typename string `json:"__typename"`
+	Code     string `json:"code"`
+}
 
 // ListTamperRulesInput is the input for the list_tamper_rules tool
 type ListTamperRulesInput struct{}
@@ -50,21 +93,24 @@ func listTamperRulesHandler(
 		req *mcp.CallToolRequest,
 		input ListTamperRulesInput,
 	) (*mcp.CallToolResult, ListTamperRulesOutput, error) {
-		resp, err := client.Tamper.ListCollections(ctx)
-		if err != nil {
+		var data listTamperRuleCollectionsResp
+		if err := client.GraphQL.MakeRequest(ctx, &gql.Request{
+			OpName: "ListTamperRuleCollections",
+			Query:  listTamperRuleCollectionsQuery,
+		}, &gql.Response{Data: &data}); err != nil {
 			return nil, ListTamperRulesOutput{}, err
 		}
 
 		output := ListTamperRulesOutput{
 			Collections: make(
 				[]TamperCollectionSummary, 0,
-				len(resp.TamperRuleCollections),
+				len(data.TamperRuleCollections),
 			),
 		}
 
-		for _, c := range resp.TamperRuleCollections {
+		for _, c := range data.TamperRuleCollections {
 			col := TamperCollectionSummary{
-				ID:   c.Id,
+				ID:   c.ID,
 				Name: c.Name,
 				Rules: make(
 					[]TamperRuleSummary, 0,
@@ -75,14 +121,16 @@ func listTamperRulesHandler(
 			for _, r := range c.Rules {
 				enabled := r.Enable != nil
 				sources := make([]string, 0, len(r.Sources))
-				for _, s := range r.Sources {
-					sources = append(sources, string(s))
+				sources = append(sources, r.Sources...)
+				sectionTypename := ""
+				if r.Section != nil {
+					sectionTypename = r.Section.Typename
 				}
 
 				col.Rules = append(col.Rules, TamperRuleSummary{
-					ID:        r.Id,
+					ID:        r.ID,
 					Name:      r.Name,
-					Section:   tamperSectionFromTypename(r.Section),
+					Section:   tamperSectionFromTypename(sectionTypename),
 					Enabled:   enabled,
 					Condition: tamperRuleConditionToString(r.Condition),
 					Sources:   sources,
@@ -103,23 +151,13 @@ func listTamperRulesHandler(
 // "requestHeader", so a listed rule can be fed straight back into the
 // create/update/test tools.
 //
-// Returns "" when the rule has no section, or when the section is a valid
-// union member the tools do not expose (the two streamWsMessage sections).
-// A __typename outside the union never reaches here: genqlient's generated
-// unmarshaller fails the whole response first, so the only cases to handle
-// are a nil section and a known-but-unexposed one.
-func tamperSectionFromTypename(
-	section gen.ListTamperRuleCollectionsTamperRuleCollectionsTamperRuleCollectionRulesTamperRuleSectionTamperSection,
-) string {
-	if section == nil {
-		return ""
-	}
-	typename := section.GetTypename()
-	if typename == nil {
-		return ""
-	}
-	name := strings.TrimPrefix(*typename, "TamperSection")
-	if name == "" {
+// Returns "" when the rule has no section, when the __typename is unknown,
+// or when the section is a union member the tools do not expose (such as the
+// streamWsMessage sections). Selecting only __typename avoids genqlient union
+// decoding failures on TamperReplacerEnvironment or future replacer types.
+func tamperSectionFromTypename(typename string) string {
+	name := strings.TrimPrefix(typename, "TamperSection")
+	if name == "" || name == typename {
 		return ""
 	}
 	candidate := strings.ToLower(name[:1]) + name[1:]
@@ -129,21 +167,11 @@ func tamperSectionFromTypename(
 	return candidate
 }
 
-func tamperRuleConditionToString(
-	cond *gen.ListTamperRuleCollectionsTamperRuleCollectionsTamperRuleCollectionRulesTamperRuleConditionQuery,
-) *string {
-	if cond == nil {
+func tamperRuleConditionToString(cond *tamperRuleCondition) *string {
+	if cond == nil || (cond.Typename != "HTTPQL" && cond.Typename != "StreamQL") {
 		return nil
 	}
-	var s string
-	switch v := (*cond).(type) {
-	case *gen.ListTamperRuleCollectionsTamperRuleCollectionsTamperRuleCollectionRulesTamperRuleConditionHTTPQL:
-		s = v.Code
-	case *gen.ListTamperRuleCollectionsTamperRuleCollectionsTamperRuleCollectionRulesTamperRuleConditionStreamQL:
-		s = v.Code
-	default:
-		return nil
-	}
+	s := cond.Code
 	return &s
 }
 

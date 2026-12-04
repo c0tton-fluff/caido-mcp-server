@@ -5,12 +5,74 @@ import (
 	"encoding/base64"
 	"fmt"
 
+	"github.com/c0tton-fluff/caido-mcp-server/v4/internal/httputil"
 	"github.com/google/jsonschema-go/jsonschema"
 
 	gql "github.com/Khan/genqlient/graphql"
 	caido "github.com/caido-community/sdk-go"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
+
+const resolveTamperEnvVarQuery = `
+query ResolveTamperEnvVar {
+	environmentContext {
+		selected {
+			variables {
+				name
+				kind
+			}
+		}
+		global {
+			variables {
+				name
+				kind
+			}
+		}
+	}
+}`
+
+type resolveTamperEnvVarResp struct {
+	EnvironmentContext struct {
+		Selected *tamperEnvVars `json:"selected"`
+		Global   *tamperEnvVars `json:"global"`
+	} `json:"environmentContext"`
+}
+
+type tamperEnvVars struct {
+	Variables []struct {
+		Name string `json:"name"`
+		Kind string `json:"kind"`
+	} `json:"variables"`
+}
+
+func resolveTamperEnvVar(
+	ctx context.Context, client *caido.Client, name string,
+) (string, error) {
+	var data resolveTamperEnvVarResp
+	if err := client.GraphQL.MakeRequest(ctx, &gql.Request{
+		OpName: "ResolveTamperEnvVar",
+		Query:  resolveTamperEnvVarQuery,
+	}, &gql.Response{Data: &data}); err != nil {
+		return "", fmt.Errorf("resolve environment variable %q: %w", name, err)
+	}
+	for _, env := range []*tamperEnvVars{
+		data.EnvironmentContext.Selected,
+		data.EnvironmentContext.Global,
+	} {
+		if env == nil {
+			continue
+		}
+		for _, v := range env.Variables {
+			if v.Name == name {
+				return v.Kind, nil
+			}
+		}
+	}
+	return "", fmt.Errorf(
+		"environment variable %q not found in active or global Caido environment",
+		name,
+	)
+}
 
 // testTamperRuleVars wraps the GraphQL variables. Section is a map for the
 // same oneof reason documented in create_tamper_rule.go.
@@ -78,14 +140,30 @@ func testTamperRuleHandler(
 			return nil, TestTamperRuleOutput{}, err
 		}
 
-		section, err := buildTamperSection(
-			input.Section,
-			resolveTamperOperation(
-				input.Operation, input.Match, input.Replace,
-			),
+		op := resolveTamperOperation(
+			input.Operation, input.Match, input.Replace,
 		)
+		section, err := buildTamperSection(input.Section, op)
 		if err != nil {
 			return nil, TestTamperRuleOutput{}, err
+		}
+		if op.EnvVar != "" {
+			kind, err := resolveTamperEnvVar(ctx, client, op.EnvVar)
+			if err != nil {
+				return nil, TestTamperRuleOutput{}, err
+			}
+			if kind == "SECRET" && !httputil.SensitiveValuesAllowed() {
+				// Dry-run the exact matcher/section with a redaction marker so
+				// the real secret never enters Caido's testTamperRule output
+				// (headers, body, path, or query alike).
+				origVar := op.EnvVar
+				op.EnvVar = ""
+				op.Value = "[REDACTED:" + origVar + "]"
+				section, err = buildTamperSection(input.Section, op)
+				if err != nil {
+					return nil, TestTamperRuleOutput{}, err
+				}
+			}
 		}
 
 		// Blob type requires base64 encoding.
@@ -131,9 +209,11 @@ func testTamperRuleHandler(
 		}
 
 		out := string(decoded)
+		changed := out != input.Raw
+		out = httputil.RedactRawHeaders(out)
 		return nil, TestTamperRuleOutput{
 			Raw:     out,
-			Changed: out != input.Raw,
+			Changed: changed,
 		}, nil
 	}
 }
@@ -147,11 +227,10 @@ func RegisterTestTamperRuleTool(
 		Title: "Test Tamper Rule",
 		Description: `Dry-run a Match & Replace (tamper) rule against a ` +
 			`raw HTTP request or response and return the transformed ` +
-			`result. Nothing is persisted and no traffic is sent. ` +
-			`Use this to verify a rule before creating it -- the ` +
-			`"changed" field reports whether the rule matched at all. ` +
-			`Params: raw (required), section (required), ` +
-			`operation (mode + params) or legacy match/replace.`,
+			`result (sensitive headers and SECRET env_var values are redacted). ` +
+			`Nothing is persisted and no traffic is sent; "changed" reports ` +
+			`whether the rule matched. Params: raw, section, ` +
+			`operation (mode + params; env_var from Caido env) or legacy match/replace.`,
 		InputSchema: schemaFor[TestTamperRuleInput](func(s *jsonschema.Schema) {
 			if p := prop(s, "raw"); p != nil {
 				p.MaxLength = intPtr(maxRawRequestBytes)

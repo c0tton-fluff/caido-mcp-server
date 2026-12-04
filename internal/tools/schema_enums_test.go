@@ -58,6 +58,9 @@ func TestSchemaEnumsAdvertised(t *testing.T) {
 		"responseAll", "responseBody", "responseFirstLine", "responseHeader",
 		"responseStatusCode",
 	}
+	protocols := []string{
+		"DNS", "FTP", "HTTP", "HTTPS", "LDAP", "RESPONDER", "SMB", "SMTP",
+	}
 	cases := []struct {
 		tool, field string
 		want        []string
@@ -76,6 +79,8 @@ func TestSchemaEnumsAdvertised(t *testing.T) {
 		{"caido_test_tamper_rule", "section", sections},
 		{"caido_get_request", "bodyEncoding", []string{"auto", "text", "base64"}},
 		{"caido_get_replay_entry", "bodyEncoding", []string{"auto", "text", "base64"}},
+		{"caido_oob_list", "protocol", protocols},
+		{"caido_oob_wait", "protocol", protocols},
 	}
 	for _, c := range cases {
 		schema := advertisedSchema(t, c.tool)

@@ -9,11 +9,16 @@ package tools_test
 // Raised again for WebSocket replay entry reads (caido_get_replay_entry in
 // replay/core) and draft tools (caido_set_ws_message_draft and
 // caido_clear_ws_message_draft in websocket): measured
-// 100,422 / 67,275 / 45,135 / 26,514. Budgets leave 2 to 4% headroom above
+// 100,422 / 67,275 / 45,135 / 26,514.
+//
+// Raised for Caido 0.60.0 native OOB toolset (caido_oob_session,
+// caido_oob_list, caido_oob_wait, caido_oob_clear in oob) and
+// caido_wait_for_request in history/core: measured
+// 109,658 / 71,417 / 48,857 / 27,594. Budgets leave 2 to 4% headroom above
 // measured; a change that needs more should shorten a description first.
 const (
-	budgetDefault     = 103000
-	budgetCompact     = 69000
-	budgetCore        = 46500
-	budgetCoreCompact = 27500
+	budgetDefault     = 113000
+	budgetCompact     = 73600
+	budgetCore        = 50300
+	budgetCoreCompact = 28400
 )

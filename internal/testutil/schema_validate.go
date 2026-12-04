@@ -35,9 +35,9 @@ import (
 // server and update CaidoSchemaVersion with it.
 
 // CaidoSchemaVersion is the Caido release the vendored schema comes from.
-const CaidoSchemaVersion = "0.59.0"
+const CaidoSchemaVersion = "0.60.0"
 
-//go:embed caido-schema-v0.59.0.graphql
+//go:embed caido-schema-v0.60.0.graphql
 var caidoSchemaSource string
 
 var (

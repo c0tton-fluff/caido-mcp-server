@@ -19,14 +19,36 @@ import (
 // registerFunc registers a single tool on the server.
 type registerFunc func(server *mcp.Server, client *caido.Client)
 
+// tokenRegisterFunc registers a tool that needs the server's TokenProvider.
+type tokenRegisterFunc func(
+	server *mcp.Server,
+	client *caido.Client,
+	tokenProvider func(context.Context) (string, error),
+)
+
 // toolGroup is a named set of related tools: a toolset. Every tool belongs
 // to exactly one, so selecting toolsets (Options.Toolsets) partitions the
 // server cleanly.
 type toolGroup struct {
 	name string
 	// about is the one-line description shown in --help and error messages.
-	about string
-	tools []registerFunc
+	about      string
+	tools      []registerFunc
+	tokenTools []tokenRegisterFunc
+}
+
+func (g toolGroup) registrations(
+	tokenProvider func(context.Context) (string, error),
+) []registerFunc {
+	out := make([]registerFunc, 0, len(g.tools)+len(g.tokenTools))
+	out = append(out, g.tools...)
+	for _, fn := range g.tokenTools {
+		f := fn
+		out = append(out, func(s *mcp.Server, c *caido.Client) {
+			f(s, c, tokenProvider)
+		})
+	}
+	return out
 }
 
 // toolGroups is the canonical list of tool registrations, by toolset.
@@ -35,13 +57,17 @@ type toolGroup struct {
 var toolGroups = []toolGroup{
 	{
 		name:  "history",
-		about: "Captured HTTP traffic: list, read, diff, sitemap, body conversion.",
+		about: "Captured HTTP traffic: list, read, diff, sitemap, body conversion, highlight, real-time wait.",
 		tools: []registerFunc{
 			RegisterListRequestsTool,
 			RegisterGetRequestTool,
 			RegisterDiffResponsesTool,
 			RegisterGetSitemapTool,
 			RegisterConvertBodyTool,
+			RegisterHighlightTool,
+		},
+		tokenTools: []tokenRegisterFunc{
+			RegisterWaitForRequestToolWith,
 		},
 	},
 	{
@@ -174,13 +200,27 @@ var toolGroups = []toolGroup{
 			RegisterCreateProjectTool,
 			RegisterRenameProjectTool,
 			RegisterDeleteProjectTool,
+			RegisterCompressProjectTool,
 			RegisterListFiltersTool,
 			RegisterCreateFilterTool,
 			RegisterDeleteFilterTool,
 			RegisterListHostedFilesTool,
+			RegisterListClientCertificatesTool,
 			RegisterListTasksTool,
 			RegisterCancelTaskTool,
 			RegisterListPluginsTool,
+		},
+	},
+	{
+		name:  "oob",
+		about: "Out-of-Band (OOB) callback sessions, canary URLs, interaction listing/waiting, and clearing.",
+		tools: []registerFunc{
+			RegisterOOBSessionTool,
+			RegisterOOBListTool,
+			RegisterOOBClearTool,
+		},
+		tokenTools: []tokenRegisterFunc{
+			RegisterOOBWaitToolWith,
 		},
 	},
 }
@@ -214,9 +254,9 @@ type Options struct {
 	// "quickssrf:createSession"). Empty leaves caido_call_plugin unregistered.
 	// Withheld under ReadOnly or EnforceScope.
 	Plugins []string
-	// TokenProvider supplies the Caido bearer token for non-GraphQL REST
-	// routes (such as plugin backend calls). When nil, falls back to
-	// auth.StaticToken().
+	// TokenProvider supplies the Caido bearer token for non-GraphQL-HTTP
+	// routes (plugin backend calls and GraphQL WebSocket subscriptions).
+	// When nil, falls back to auth.StaticToken().
 	TokenProvider func(context.Context) (string, error)
 }
 
@@ -300,7 +340,7 @@ func RegisterAllWith(
 	var selected []registerFunc
 	adminSelected := false
 	for _, g := range groups {
-		selected = append(selected, g.tools...)
+		selected = append(selected, g.registrations(opts.TokenProvider)...)
 		if g.name == "admin" {
 			adminSelected = true
 		}
@@ -401,7 +441,7 @@ func probeTools(
 func ToolCategories(ctx context.Context, client *caido.Client) (map[string]string, error) {
 	cats := make(map[string]string)
 	for _, g := range toolGroups {
-		probed, err := probeTools(ctx, client, g.tools)
+		probed, err := probeTools(ctx, client, g.registrations(nil))
 		if err != nil {
 			return nil, err
 		}

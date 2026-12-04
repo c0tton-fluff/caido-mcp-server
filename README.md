@@ -31,19 +31,19 @@
 
 `caido-mcp-server` connects your [Caido](https://caido.io) proxy to AI assistants and to your terminal:
 
-- **MCP Server** - expose 78 tools (or 2 tools in opt-in `--code-mode`) and 6 read-only resources to AI assistants (Claude Code, Cursor, etc.) via the Model Context Protocol
+- **MCP Server** - expose 86 tools (or 2 tools in opt-in `--code-mode`) and 6 read-only resources to AI assistants (Claude Code, Cursor, etc.) via the Model Context Protocol
 - **CLI** - standalone terminal client for pentesters, including `caido-cli exec` to run sandboxed JavaScript workflows against Caido
 
 Both share the same auth token, the same Go SDK, and the same codebase.
 
 What you get:
 
-- **Works on real traffic.** Search history with HTTPQL, replay and edit requests, run race conditions, drive Automate, and open WebSockets, all through Caido.
+- **Works on real traffic.** Search history with HTTPQL, wait for live requests or OOB callbacks over WebSocket subscriptions, highlight interesting traffic, replay and edit requests, run race conditions, drive Automate, and open WebSockets, all through Caido.
 - **Sized for a model's context.** Response fingerprints, adaptive body limits, toolsets, compact mode and an opt-in Code Mode keep what the model reads small.
 - **The operator stays in control.** Credential redaction is on by default; read-only mode, scope enforcement and plugin allowlists are one flag each.
 - **Static Go binaries.** macOS, Linux and Windows on amd64 and arm64, built without CGO.
 
-Works with Caido 0.57+. Race pipelines, WebSocket replay and pass-through options need Caido 0.59+.
+Works with Caido 0.57+. Race pipelines, WebSocket replay and pass-through options need Caido 0.59+; native OOB callbacks, WS highlighting, env-var tamper replacers, project compression and client certificates need Caido 0.60+.
 
 ## Contents
 
@@ -166,22 +166,24 @@ you use it, so upgrading does not require a fresh login.
 
 | Category | Capabilities |
 |----------|-------------|
-| **Proxy History** | Search requests with HTTPQL, get full request/response details, diff two responses |
+| **Proxy History** | Search requests with HTTPQL, get full request/response details, diff two responses, wait for live matching requests via subscription, batch-highlight HTTP requests / WS streams / WS frames |
+| **Out-of-Band (OOB)** | Native Caido 0.60+ callback domains, correlated DNS-safe canary tags, paginated interaction listing, race-free real-time WebSocket waiting (`DNS`/`HTTP`/`HTTPS`/`SMTP`/`LDAP`/`SMB`/`FTP`/`RESPONDER`), and clearing |
 | **Replay** | Send HTTP requests (raw or a pasted cURL command), get response inline (status, headers, body). Per-session cookie jar auto-persists `Set-Cookie` between calls |
 | **WebSocket** | Browse WS history; open a socket through Caido Replay (0.59+), send frames, long-poll pushed frames (e.g. graphql-ws subscriptions), read WS replay entries and stage/clear message drafts, close |
-| **Code Mode** | Opt-in sandboxed JavaScript execution (`--code-mode` and `caido-cli exec`) over QuickJS-NG WASM: shrinks 78 tools to 2 (`caido_search` + `caido_execute`) and runs loops, filtering, diffs, and JWT/base64 decoding in one call |
+| **Code Mode** | Opt-in sandboxed JavaScript execution (`--code-mode` and `caido-cli exec`) over QuickJS-NG WASM: shrinks 86 tools to 2 (`caido_search` + `caido_execute`) and runs loops, OOB sweeps, filtering, diffs, and JWT/base64 decoding in one call |
 | **Race conditions** | Single-packet, last-byte-sync and sequential runs through Caido Replay Pipelines (0.59+), with a status-code tally per run |
 | **Automate** | Access fuzzing sessions, results, and payloads. Start/pause/resume/cancel tasks |
 | **Findings** | Create, list, delete, and export security findings |
 | **Sitemap** | Browse discovered endpoints |
-| **Scopes** | Full lifecycle: create, rename, delete target scope definitions; check if a host/URL is in scope |
-| **Projects** | Full lifecycle: create, rename, select, delete projects |
+| **Scopes** | Full lifecycle: create, rename, update, delete target scope definitions; check if a host/URL/IPv6 address is in scope |
+| **Projects** | Full lifecycle: create (optionally compressed on 0.60+), list with `compressionState`, compress existing projects, rename, select, delete |
 | **Workflows** | List, run, and toggle automation workflows |
-| **Tamper** | List, create, update, toggle, and delete Match & Replace rules in all four GUI modes (update raw, update value, add, remove); dry-run a rule against a raw request before committing it |
+| **Tamper** | List, create, update, toggle, and delete Match & Replace rules in all four GUI modes (update raw, update value, add, remove) with literal, workflow, or environment-variable (`env_var`, 0.60+) replacers; dry-run rules before committing |
 | **Intercept** | Check status, pause/resume, list/forward/drop intercepted requests |
 | **Environments** | Create, select, delete variable environments (tokens, keys) |
 | **Filters** | Create, list, and delete saved HTTPQL filter presets |
 | **Hosted Files** | List payload files served by Caido |
+| **Client Certificates** | Read-only listing of configured mTLS client certificates (subject, issuer, validity, fingerprint, allowlist/denylist; Caido 0.60+) |
 | **Tasks** | List and cancel running background tasks |
 | **Plugins** | List installed plugin packages with `manifestId` and backend health (`id`, `enabled`, `running`, `error`); opt-in allowlisted backend function calls via `--plugins` |
 | **Instance** | Get Caido version and platform info |
@@ -291,26 +293,26 @@ caido-mcp-server serve --plugins quickssrf:createSession,quickssrf:getInteractio
 
 ## Managing Context
 
-`serve --toolsets core --compact` cuts the advertised tool list to ~27.8 KB, and opt-in `serve --code-mode` replaces all 78 tools with 2 tools (`caido_search` + `caido_execute`, 3.4 KB tool list) over a QuickJS-NG WASM sandbox (see [Toolsets](#toolsets) and [Code Mode](#code-mode)).
+`serve --toolsets core --compact` cuts the advertised tool list to ~27.8 KB, and opt-in `serve --code-mode` replaces all 86 tools with 2 tools (`caido_search` + `caido_execute`, 3.4 KB tool list) over a QuickJS-NG WASM sandbox (see [Toolsets](#toolsets) and [Code Mode](#code-mode)).
 
 ### Toolsets
 
-Every MCP client loads the full tool list into the model's context at the start of a session. With all 78 tools that list is about 107 KB (wire JSON). Three options shrink it:
+Every MCP client loads the full tool list into the model's context at the start of a session. With all 86 tools that list is about 111.6 KB (wire JSON). Three options shrink it:
 
 - `--toolsets` (or `CAIDO_MCP_TOOLSETS`) registers only the toolsets you name, comma separated.
 - `--compact` (or `CAIDO_MCP_COMPACT=1`) leaves the output schemas out of the list. Results still carry structured content.
 - `--code-mode` (or `CAIDO_MCP_CODE_MODE=1`) replaces the full tool list with 2 tools (`caido_search` and `caido_execute`) over an isolated QuickJS-NG WASM sandbox.
 
-| Configuration | Tools | Tool list (stdio JSON) |
-|---------------|-------|------------------------|
-| default | 78 | 107.3 KB |
-| `--compact` | 78 | 70.6 KB |
-| `--toolsets core --compact` | 31 | 27.8 KB |
+| Configuration | Tools | Tool list (JSON) |
+|---------------|-------|------------------|
+| default | 86 | 111.6 KB |
+| `--compact` | 86 | 72.2 KB |
+| `--toolsets core --compact` | 33 | 27.8 KB |
 | `--code-mode` | 2 | 3.4 KB (+ 5.1 KB instructions) |
 
 | Toolset | Tools |
 |---------|-------|
-| `history` | Captured HTTP traffic: list, read, diff, sitemap, body conversion |
+| `history` | Captured HTTP traffic: list, read, diff, sitemap, body conversion, highlight, real-time wait |
 | `replay` | Send requests, replay sessions and collections, session cookie jars |
 | `websocket` | WebSocket history and WebSocket replay |
 | `race` | Race pipelines and the raw-socket race window |
@@ -321,7 +323,8 @@ Every MCP client loads the full tool list into the model's context at the start 
 | `tamper` | Match & Replace rules |
 | `workflows` | List, run and toggle workflows |
 | `environments` | Environments and their variables |
-| `admin` | Instance, projects, filter presets, hosted files, tasks, plugins |
+| `admin` | Instance, projects (including compression), filter presets, hosted files, client certificates, tasks, plugins |
+| `oob` | Out-of-Band (OOB) callback sessions, canary URLs, interaction listing/waiting, and clearing |
 | `core` | Shorthand for `history,replay,scopes,findings` |
 
 ```json
@@ -342,7 +345,7 @@ Toolsets combine with `--read-only`, `--enforce-scope`, `--plugins`, and `--code
 
 ### Code Mode
 
-Start the server with `--code-mode` (or `CAIDO_MCP_CODE_MODE=1`) to advertise 2 tools - `caido_search` (ranked TypeScript signatures) and `caido_execute` (sandboxed JavaScript) - instead of the full 78-tool surface. Up-front context drops from ~109 KB to ~8.4 KB (-92%), and multi-step loops, filtering, and decoding stay inside one call instead of flooding the model's context window.
+Start the server with `--code-mode` (or `CAIDO_MCP_CODE_MODE=1`) to advertise 2 tools - `caido_search` (ranked TypeScript signatures) and `caido_execute` (sandboxed JavaScript) - instead of the full 86-tool surface. Up-front context drops from ~112 KB to ~8.5 KB (-92%), and multi-step loops, OOB sweeps, filtering, and decoding stay inside one call instead of flooding the model's context window.
 
 ```json
 {
@@ -391,13 +394,15 @@ caido-cli exec sweep.js --enforce-scope --json
 
 ### MCP Tools
 
-78 tools are registered by default. `--code-mode` replaces them with 2.
+86 tools are registered by default. `--code-mode` replaces them with 2.
 
 | Tool | Description |
 |------|-------------|
 | `caido_list_requests` | List requests with HTTPQL filter, scope, ordering and pagination; returns the filter's total count. `snippet` shows regex hits in bodies and headers without returning them |
 | `caido_get_request` | Get request details (metadata, headers, body). 2KB body limit default; binary bodies come back as base64 |
 | `caido_diff_responses` | Structural diff of two responses by Caido request ID: status/size change flags and a compact body/header summary (never dumps full bodies) |
+| `caido_wait_for_request` | Wait in real time for matching captured HTTP requests via GraphQL WebSocket subscription (optional `httpql` and `scopeId`, redacted headers) |
+| `caido_highlight` | Set or clear color highlights on up to 50 HTTP requests, WebSocket streams, or WebSocket messages (7 presets, `#RRGGBB` hex, or empty to clear; WS highlighting requires Caido 0.60+) |
 | `caido_send_request` | Send HTTP request via Replay, returns response inline. Polls up to 10s. Auto-injects session cookies and persists `Set-Cookie` (toggle with `useCookieJar`) |
 | `caido_batch_send` | Send multiple requests in parallel (BAC sweeps, parameter fuzzing, endpoint sweeps). Max 50 per batch |
 | `caido_edit_request` | Modify and resend an existing request. Preserves auth/cookies while changing method, path, headers, or body |
@@ -429,11 +434,12 @@ caido-cli exec sweep.js --enforce-scope --json
 | `caido_rename_scope` | Rename a scope |
 | `caido_update_scope` | Change a scope's name, allowlist or denylist; `addAllow` / `addDeny` append without restating the lists |
 | `caido_delete_scope` | Delete a scope |
-| `caido_list_projects` | List projects, marks current |
+| `caido_list_projects` | List projects with `compressionState` (Caido 0.60+, falls back on older servers); marks current |
 | `caido_select_project` | Switch active project |
-| `caido_create_project` | Create a new project |
+| `caido_create_project` | Create a new project (optional `compressed: true` on Caido 0.60+) |
 | `caido_rename_project` | Rename a project |
 | `caido_delete_project` | Delete a project |
+| `caido_compress_project` | Start background compression for a project (Caido 0.60+); returns task progress |
 | `caido_list_workflows` | List automation workflows |
 | `caido_run_workflow` | Execute an active or convert workflow |
 | `caido_toggle_workflow` | Enable or disable a workflow |
@@ -458,6 +464,7 @@ caido-cli exec sweep.js --enforce-scope --json
 | `caido_create_filter` | Save an HTTPQL query as a named filter preset |
 | `caido_delete_filter` | Delete a filter preset |
 | `caido_list_hosted_files` | List hosted payload files |
+| `caido_list_client_certificates` | List configured mTLS client certificates (read-only metadata: subject, issuer, validity, fingerprint, allowlist/denylist; Caido 0.60+) |
 | `caido_list_tasks` | List running background tasks |
 | `caido_cancel_task` | Cancel a running task by ID |
 | `caido_list_plugins` | List installed plugin packages with `manifestId` and backend state (`id`, `enabled`, `running`, `error`) |
@@ -473,6 +480,10 @@ caido-cli exec sweep.js --enforce-scope --json
 | `caido_race_pipeline` | Race requests through a Caido Replay Pipeline (single-packet, last-byte or sequential; Caido 0.59+); logged in history |
 | `caido_race_window_send` | Fire raw HTTP/1.1 requests with synchronized last-byte send for race-condition testing (bypasses Caido proxy) |
 | `caido_passthrough_options` | Read or update pass-through options (tunnel without recording; keep history to in-scope only; Caido 0.59+) |
+| `caido_oob_session` | Get or create the native Caido OOB callback domain (Caido 0.60+); optionally mint up to 20 correlated DNS-safe canary URLs and a `since` timestamp |
+| `caido_oob_list` | List recorded Caido OOB interactions with `protocol`/`tag` filters and redacted HTTP/HTTPS headers (Caido 0.60+) |
+| `caido_oob_wait` | Wait in real time for matching Caido OOB callbacks via WebSocket subscription with race-free `since` catch-up (Caido 0.60+) |
+| `caido_oob_clear` | Clear all recorded Caido OOB interactions in the active session (Caido 0.60+) |
 
 **Opt-in MCP Tools** (not registered by default):
 
@@ -777,8 +788,9 @@ No parameters required. Returns all tamper rule collections with nested rules
 
 `match_kind` selects how `match` is read: `regex` (default), `value` (literal
 substring, no escaping) or `full` (the entire section, `match` must be omitted).
-Use `workflow_id` instead of `value` to supply the replacement from a convert
-workflow.
+Use `workflow_id` or `env_var` (Caido 0.60+, referencing a Caido environment
+variable without placing secrets in prompt context) instead of `value`; the
+three replacement sources are mutually exclusive.
 
 All four modes are available on `requestHeader`, `responseHeader` and
 `requestQuery`. Every other section supports exactly one mode, and asking for
@@ -947,6 +959,7 @@ caido-mcp-server/
     auth/         OAuth device flow, static access token (CAIDO_ACCESS_TOKEN), token store, serialized auto-refresh
     buildinfo/    Version resolution (ldflag or go-install module version)
     codemode/     QuickJS-NG WASM sandbox (Wazero), TypeScript API search, operator guardrails, util.*/store.*
+    gqlsub/       Authenticated graphql-transport-ws subscription client
     httputil/     HTTP parsing, credential redaction, fingerprinting, response diff, CRLF normalization
     raceattack/   Raw-socket synchronized last-byte race engine
     replay/       Replay session management, WS replay, cookie jar, response polling

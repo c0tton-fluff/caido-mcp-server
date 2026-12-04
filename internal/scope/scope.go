@@ -7,6 +7,7 @@ package scope
 import (
 	"fmt"
 	"net"
+	"net/netip"
 	"net/url"
 	"regexp"
 	"strings"
@@ -57,10 +58,30 @@ func ParseHost(raw string) string {
 // pattern. Caido allow/deny entries are host globs where '*' matches any
 // run of characters (including none); everything else must match
 // literally. The match is case-insensitive and anchored to the entire
-// string, not a substring.
+// string, not a substring. Outer IPv6 brackets on host or glob are
+// stripped, and non-wildcard IP addresses are compared in canonical
+// netip.Addr form.
 func MatchGlob(host, glob string) bool {
 	if glob == "" {
 		return false
+	}
+
+	if strings.HasPrefix(glob, "[") && strings.HasSuffix(glob, "]") {
+		glob = glob[1 : len(glob)-1]
+	}
+	if glob == "" {
+		return false
+	}
+	if strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]") {
+		host = host[1 : len(host)-1]
+	}
+
+	if !strings.Contains(host, "*") && !strings.Contains(glob, "*") {
+		if addrA, errA := netip.ParseAddr(host); errA == nil {
+			if addrB, errB := netip.ParseAddr(glob); errB == nil {
+				return addrA == addrB
+			}
+		}
 	}
 
 	segments := strings.Split(glob, "*")
@@ -74,7 +95,13 @@ func MatchGlob(host, glob string) bool {
 	if err != nil {
 		return false
 	}
-	return re.MatchString(host)
+	if re.MatchString(host) {
+		return true
+	}
+	if addr, err := netip.ParseAddr(host); err == nil {
+		return re.MatchString(addr.String())
+	}
+	return false
 }
 
 // matchAllowlist returns the first allowlist entry that host matches. An

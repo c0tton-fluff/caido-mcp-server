@@ -25,11 +25,24 @@ const createProjectMutation = `mutation CreateProject($input: CreateProjectInput
   }
 }`
 
+const createProjectCompressedMutation = `mutation CreateProjectCompressed($input: CreateProjectInput!) {
+  createProject(input: $input) {
+    project { id name compressionState }
+    error {
+      __typename
+      ... on UserError { code }
+      ... on PermissionDeniedUserError { permissionReason: reason }
+      ... on CloudUserError { cloudReason: reason }
+    }
+  }
+}`
+
 type createProjectResp struct {
 	CreateProject struct {
 		Project *struct {
-			ID   string `json:"id"`
-			Name string `json:"name"`
+			ID               string `json:"id"`
+			Name             string `json:"name"`
+			CompressionState string `json:"compressionState"`
 		} `json:"project"`
 		Error *struct {
 			Typename         string `json:"__typename"`
@@ -41,12 +54,14 @@ type createProjectResp struct {
 }
 
 type CreateProjectInput struct {
-	Name string `json:"name" jsonschema:"required,Project name"`
+	Name       string `json:"name" jsonschema:"required,Project name"`
+	Compressed bool   `json:"compressed,omitempty" jsonschema:"Enable project compression (Caido 0.60+)"`
 }
 
 type CreateProjectOutput struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
+	ID               string `json:"id"`
+	Name             string `json:"name"`
+	CompressionState string `json:"compressionState,omitempty"`
 }
 
 func createProjectHandler(
@@ -63,13 +78,23 @@ func createProjectHandler(
 			)
 		}
 
+		opName := "CreateProject"
+		query := createProjectMutation
+		projectInput := map[string]any{
+			"name":      input.Name,
+			"temporary": false,
+		}
+		if input.Compressed {
+			opName = "CreateProjectCompressed"
+			query = createProjectCompressedMutation
+			projectInput["compressed"] = true
+		}
+
 		var data createProjectResp
 		if err := client.GraphQL.MakeRequest(ctx, &gql.Request{
-			OpName: "CreateProject",
-			Query:  createProjectMutation,
-			Variables: map[string]any{"input": map[string]any{
-				"name": input.Name, "temporary": false,
-			}},
+			OpName:    opName,
+			Query:     query,
+			Variables: map[string]any{"input": projectInput},
 		}, &gql.Response{Data: &data}); err != nil {
 			return nil, CreateProjectOutput{}, fmt.Errorf("create project: %w", err)
 		}
@@ -93,8 +118,9 @@ func createProjectHandler(
 		}
 
 		return nil, CreateProjectOutput{
-			ID:   project.ID,
-			Name: project.Name,
+			ID:               project.ID,
+			Name:             project.Name,
+			CompressionState: project.CompressionState,
 		}, nil
 	}
 }
@@ -105,7 +131,7 @@ func RegisterCreateProjectTool(
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "caido_create_project",
 		Title:       "Create Project",
-		Description: `Create a new project with the specified name.`,
+		Description: `Create a new project with the specified name. Set compressed:true on Caido 0.60+ to enable project compression.`,
 		Annotations: writeAnn(false, false, false),
 	}, createProjectHandler(client))
 }

@@ -1,13 +1,3 @@
-# Introspected from a live Caido 0.59.0 server by scripts/caido-schema-sdl.py.
-
-directive @oneOf on INPUT_OBJECT
-
-schema {
-  query: QueryRoot
-  mutation: MutationRoot
-  subscription: SubscriptionRoot
-}
-
 type AIAwsProfile {
   name: String!
   region: String
@@ -23,36 +13,42 @@ enum AIErrorReason {
 }
 
 type AIModel {
-  id: ID
-  providerId: ID!
-  name: String!
-  displayName: String!
-  source: AIModelSource!
   capabilities: AIModelCapabilities!
-  reasoningEfforts: [AIReasoningEffort!]
+  displayName: String!
+  """
+  Only custom models have one.
+  """
+  id: ID
   limits: AIModelLimits
+  """
+  The model id sent to the provider, may contain `/`.
+  """
+  name: String!
+  providerId: ID!
+  reasoningEfforts: [AIReasoningEffort!]
+  source: AIModelSource!
 }
 
 type AIModelCapabilities {
-  toolCalling: AIModelCapabilitySupport!
+  compaction: AIModelCapabilitySupport!
   reasoning: AIModelCapabilitySupport!
   structuredOutput: AIModelCapabilitySupport!
   temperature: AIModelCapabilitySupport!
-  compaction: AIModelCapabilitySupport!
+  toolCalling: AIModelCapabilitySupport!
 }
 
 input AIModelCapabilitiesInput {
-  toolCalling: AIModelCapabilitySupport!
+  compaction: AIModelCapabilitySupport!
   reasoning: AIModelCapabilitySupport!
   structuredOutput: AIModelCapabilitySupport!
   temperature: AIModelCapabilitySupport!
-  compaction: AIModelCapabilitySupport!
+  toolCalling: AIModelCapabilitySupport!
 }
 
 enum AIModelCapabilitySupport {
   SUPPORTED
-  UNSUPPORTED
   UNKNOWN
+  UNSUPPORTED
 }
 
 type AIModelLimits {
@@ -66,21 +62,30 @@ input AIModelLimitsInput {
 }
 
 enum AIModelSource {
+  """
+  Shipped with Caido, it cannot be edited.
+  """
   CATALOG
+  """
+  Added by the user. It replaces the catalog model of the same name.
+  """
   CUSTOM
 }
 
 type AIProvider {
-  id: ID!
   alias: Alias!
-  kind: AIProviderKind!
   api: AIProviderAPI!
-  authStatus: AIProviderAuthStatus!
   auth: AIProviderAuth
-  url: Url
-  region: String
+  authStatus: AIProviderAuthStatus!
   createdAt: DateTime!
+  id: ID!
+  kind: AIProviderKind!
+  """
+  Bedrock only.
+  """
+  region: String
   updatedAt: DateTime!
+  url: Url
 }
 
 enum AIProviderAPI {
@@ -95,7 +100,11 @@ enum AIProviderAPI {
   XAI_RESPONSE
 }
 
-union AIProviderAuth = AIProviderAuthApiKey | AIProviderAuthOAuth | AIProviderAuthAws | AIProviderAuthAwsProfile
+union AIProviderAuth =
+  | AIProviderAuthApiKey
+  | AIProviderAuthOAuth
+  | AIProviderAuthAws
+  | AIProviderAuthAwsProfile
 
 type AIProviderAuthApiKey {
   apiKey: Sensitive!
@@ -107,6 +116,9 @@ input AIProviderAuthApiKeyInput {
 
 type AIProviderAuthAws {
   accessKeyId: Sensitive!
+  """
+  Whether the credentials are temporary, and so will expire.
+  """
   hasSessionToken: Boolean!
 }
 
@@ -116,10 +128,16 @@ input AIProviderAuthAwsInput {
   sessionToken: Sensitive
 }
 
+"""
+A profile from the AWS configuration of the machine running Caido.
+"""
 type AIProviderAuthAwsProfile {
   profile: String!
 }
 
+"""
+A profile name from the AWS configuration of the machine running Caido.
+"""
 input AIProviderAuthAwsProfileInput {
   profile: String!
 }
@@ -135,42 +153,42 @@ type AIProviderAuthOAuth {
 }
 
 enum AIProviderAuthStatus {
+  INVALID
   UNVERIFIED
   VALID
-  INVALID
 }
 
 input AIProviderConfigurationInput @oneOf {
-  openAI: OpenAIProviderConfigurationInput
   anthropic: AnthropicProviderConfigurationInput
-  gemini: GeminiProviderConfigurationInput
-  openRouter: OpenRouterProviderConfigurationInput
   bedrock: BedrockProviderConfigurationInput
-  xai: XaiProviderConfigurationInput
   custom: CustomAIProviderConfigurationInput
+  gemini: GeminiProviderConfigurationInput
+  openAI: OpenAIProviderConfigurationInput
+  openRouter: OpenRouterProviderConfigurationInput
+  xai: XaiProviderConfigurationInput
 }
 
 enum AIProviderKind {
-  OPENAI
   ANTHROPIC
-  GEMINI
-  OPENROUTER
   BEDROCK
   CHATGPT
-  XAI
   CUSTOM
+  GEMINI
+  OPENAI
+  OPENROUTER
+  XAI
 }
 
 type AIProviderMetadata {
-  id: ID!
   alias: Alias!
-  kind: AIProviderKind!
   api: AIProviderAPI!
+  id: ID!
+  kind: AIProviderKind!
 }
 
 type AIProviderModels {
-  provider: AIProviderMetadata!
   models: [AIModel!]!
+  provider: AIProviderMetadata!
 }
 
 enum AIProviderOAuthKind {
@@ -179,21 +197,21 @@ enum AIProviderOAuthKind {
 }
 
 type AIProviderOAuthTask implements Task {
-  id: ID!
   createdAt: DateTime!
   expiresAt: DateTime!
+  id: ID!
   userCode: String!
   verificationUrl: Url!
   verificationUrlComplete: Url
 }
 
 enum AIReasoningEffort {
-  MINIMAL
-  LOW
-  MEDIUM
   HIGH
-  XHIGH
+  LOW
   MAX
+  MEDIUM
+  MINIMAL
+  XHIGH
 }
 
 type AIUserError implements UserError {
@@ -210,39 +228,65 @@ type AliasTakenUserError implements UserError {
 }
 
 enum Alteration {
-  NONE
   MANUAL
+  NONE
   TAMPER
 }
 
 type AnalyticStatus {
+  cloud: Boolean!
   enabled: Boolean!
   local: Boolean!
-  cloud: Boolean!
 }
 
 input AnthropicProviderConfigurationInput {
   url: Url
 }
 
+input ApplyPortableSettingsImportInput {
+  """
+  Required (and only used) when `mode` is `ACCEPT_KEYS`.
+  """
+  acceptedKeys: [PortableSettingRefInput!]
+  """
+  Revision returned by `previewPortableSettings`; both hashes must match.
+  """
+  expectedRevision: PortableSettingsRevisionInput!
+  file: Upload!
+  mode: PortableSettingsImportMode!
+  """
+  Subsets to import; omitted or empty means all of them.
+  """
+  subsets: [PortableSettingsSubset!]! = []
+}
+
 enum AssistantErrorReason {
+  CONTEXT_EXCEEDED
   INVALID_MODEL
   OFFLINE
   QUOTA_EXCEEDED
-  CONTEXT_EXCEEDED
   UNKNOWN
 }
 
 type AssistantMessage {
+  content: String!
   id: ID!
   role: AssistantMessageRole!
-  content: String!
   session: AssistantSession!
 }
 
+"""
+An edge in a connection.
+"""
 type AssistantMessageEdge {
-  node: AssistantMessage!
+  """
+  A cursor for use in pagination
+  """
   cursor: String!
+  """
+  The item at the end of the edge
+  """
+  node: AssistantMessage!
 }
 
 enum AssistantMessageRole {
@@ -252,13 +296,17 @@ enum AssistantMessageRole {
 }
 
 type AssistantMessageTask {
+  error: AssistantMessageTaskError
   id: ID!
   message: AssistantMessage
-  error: AssistantMessageTaskError
   session: AssistantSession!
 }
 
-union AssistantMessageTaskError = AssistantUserError | AuthenticationUserError | CloudUserError | OtherUserError
+union AssistantMessageTaskError =
+  | AssistantUserError
+  | AuthenticationUserError
+  | CloudUserError
+  | OtherUserError
 
 type AssistantModel {
   id: ID!
@@ -267,17 +315,26 @@ type AssistantModel {
 }
 
 type AssistantSession {
-  id: ID!
-  name: String!
-  modelId: ID!
   createdAt: DateTime!
-  updatedAt: DateTime!
+  id: ID!
   messages: [AssistantMessage!]!
+  modelId: ID!
+  name: String!
+  updatedAt: DateTime!
 }
 
+"""
+An edge in a connection.
+"""
 type AssistantSessionEdge {
-  node: AssistantSession!
+  """
+  A cursor for use in pagination
+  """
   cursor: String!
+  """
+  The item at the end of the edge
+  """
+  node: AssistantSession!
 }
 
 type AssistantUsage {
@@ -285,20 +342,20 @@ type AssistantUsage {
 }
 
 type AssistantUserError implements UserError {
-  reason: AssistantErrorReason!
   code: String!
+  reason: AssistantErrorReason!
 }
 
 enum AuthenticationErrorReason {
-  EXPIRED
   DENIED
+  EXPIRED
   INVALID
   STALE_DATE
 }
 
 type AuthenticationRequest {
-  id: ID!
   expiresAt: DateTime!
+  id: ID!
   userCode: String!
   verificationUrl: Url!
 }
@@ -315,82 +372,126 @@ type AuthenticationState {
 
 type AuthenticationToken {
   accessToken: Token!
-  refreshToken: Token
   expiresAt: DateTime!
+  refreshToken: Token
   scopes: [AuthenticationScope!]!
 }
 
 type AuthenticationUserError implements UserError {
-  reason: AuthenticationErrorReason!
   code: String!
+  reason: AuthenticationErrorReason!
 }
 
 enum AuthorizationErrorReason {
+  FORBIDDEN
   INVALID_TOKEN
   MISSING_SCOPE
-  FORBIDDEN
 }
 
 type AuthorizationUserError implements UserError {
-  reason: AuthorizationErrorReason!
   code: String!
+  reason: AuthorizationErrorReason!
 }
 
 type AutomateConcurrencySetting {
-  workers: Int!
   delay: Int!
+  workers: Int!
 }
 
 input AutomateConcurrencySettingInput {
-  workers: Int!
   delay: Int!
+  workers: Int!
 }
 
 type AutomateEntry {
+  connection: ConnectionInfo!
+  createdAt: Timestamp!
   id: ID!
   name: String!
-  connection: ConnectionInfo!
   raw: Blob!
-  settings: AutomateSettings!
-  createdAt: Timestamp!
+  requests(
+    after: String
+    before: String
+    first: Int
+    last: Int
+    filter: HTTPQLInput
+    order: AutomateEntryRequestOrderInput
+  ): AutomateEntryRequestConnection!
+  requestsByOffset(
+    limit: Int
+    offset: Int
+    filter: HTTPQLInput
+    order: AutomateEntryRequestOrderInput
+  ): AutomateEntryRequestConnection!
   session: AutomateSession!
-  requests(after: String, before: String, first: Int, last: Int, filter: HTTPQLInput, order: AutomateEntryRequestOrderInput): AutomateEntryRequestConnection!
-  requestsByOffset(limit: Int, offset: Int, filter: HTTPQLInput, order: AutomateEntryRequestOrderInput): AutomateEntryRequestConnection!
+  settings: AutomateSettings!
 }
 
+"""
+An edge in a connection.
+"""
 type AutomateEntryEdge {
-  node: AutomateEntry!
+  """
+  A cursor for use in pagination
+  """
   cursor: String!
+  """
+  The item at the end of the edge
+  """
+  node: AutomateEntry!
 }
 
 type AutomateEntryExtract {
-  raw: Blob!
   name: String!
+  raw: Blob!
 }
 
 type AutomateEntryRequest {
-  sequenceId: ID!
   automateEntryId: ID!
-  payloads: [AutomateEntryRequestPayload!]!
   error: String
   extracts: [AutomateEntryExtract!]!
+  payloads: [AutomateEntryRequestPayload!]!
   request: Request!
+  sequenceId: ID!
 }
 
 type AutomateEntryRequestConnection {
-  pageInfo: PageInfo!
-  edges: [AutomateEntryRequestEdge!]!
-  nodes: [AutomateEntryRequest!]!
-  snapshot: Snapshot!
   count: Count!
+  """
+  A list of edges.
+  """
+  edges: [AutomateEntryRequestEdge!]!
+  """
+  A list of nodes.
+  """
+  nodes: [AutomateEntryRequest!]!
+  """
+  Information to aid in pagination.
+  """
+  pageInfo: PageInfo!
+  snapshot: Snapshot!
 }
 
+"""
+An edge in a connection.
+"""
 type AutomateEntryRequestEdge {
-  node: AutomateEntryRequest!
+  """
+  A cursor for use in pagination
+  """
   cursor: String!
+  """
+  The item at the end of the edge
+  """
+  node: AutomateEntryRequest!
 }
 
 enum AutomateEntryRequestOrderBy {
+  EXTRACT_0
+  EXTRACT_1
+  EXTRACT_2
+  EXTRACT_3
+  EXTRACT_4
   ID
   PAYLOAD_0
   PAYLOAD_1
@@ -398,15 +499,10 @@ enum AutomateEntryRequestOrderBy {
   PAYLOAD_3
   PAYLOAD_4
   POSITION
-  EXTRACT_0
-  EXTRACT_1
-  EXTRACT_2
-  EXTRACT_3
-  EXTRACT_4
+  REQ_CREATED_AT
   RESP_LENGTH
   RESP_ROUNDTRIP_TIME
   RESP_STATUS_CODE
-  REQ_CREATED_AT
 }
 
 input AutomateEntryRequestOrderInput {
@@ -415,8 +511,8 @@ input AutomateEntryRequestOrderInput {
 }
 
 type AutomateEntryRequestPayload {
-  raw: Blob
   position: Int
+  raw: Blob
 }
 
 union AutomateExtractor = AutomateExtractorRegex
@@ -426,25 +522,25 @@ input AutomateExtractorInput @oneOf {
 }
 
 type AutomateExtractorRegex {
-  regex: String!
   body: Boolean!
+  regex: String!
   workflowId: ID
 }
 
 input AutomateExtractorRegexInput {
-  regex: String!
   body: Boolean!
+  regex: String!
   workflowId: ID
 }
 
 type AutomateHostedFilePayload {
-  id: ID!
   delimiter: String
+  id: ID!
 }
 
 input AutomateHostedFilePayloadInput {
-  id: ID!
   delimiter: String
+  id: ID!
 }
 
 type AutomateNullPayload {
@@ -456,15 +552,15 @@ input AutomateNullPayloadInput {
 }
 
 type AutomateNumberPayload {
-  range: Range!
   increments: Int!
   minLength: Int!
+  range: Range!
 }
 
 input AutomateNumberPayloadInput {
-  range: RangeInput!
   increments: Int!
   minLength: Int!
+  range: RangeInput!
 }
 
 type AutomatePayload {
@@ -477,30 +573,34 @@ input AutomatePayloadInput {
   preprocessors: [AutomatePreprocessorInput!]!
 }
 
-union AutomatePayloadOptions = AutomateSimpleListPayload | AutomateHostedFilePayload | AutomateNullPayload | AutomateNumberPayload
+union AutomatePayloadOptions =
+  | AutomateSimpleListPayload
+  | AutomateHostedFilePayload
+  | AutomateNullPayload
+  | AutomateNumberPayload
 
 input AutomatePayloadOptionsInput @oneOf {
-  simpleList: AutomateSimpleListPayloadInput
   hostedFile: AutomateHostedFilePayloadInput
   null: AutomateNullPayloadInput
   number: AutomateNumberPayloadInput
+  simpleList: AutomateSimpleListPayloadInput
 }
 
 enum AutomatePayloadStrategy {
   ALL
-  SEQUENTIAL
-  PARALLEL
   MATRIX
+  PARALLEL
+  SEQUENTIAL
 }
 
 type AutomatePlaceholder {
-  start: Int!
   end: Int!
+  start: Int!
 }
 
 input AutomatePlaceholderInput {
-  start: Int!
   end: Int!
+  start: Int!
 }
 
 type AutomatePrefixPreprocessor {
@@ -519,7 +619,11 @@ input AutomatePreprocessorInput {
   options: AutomatePreprocessorOptionsInput!
 }
 
-union AutomatePreprocessorOptions = AutomatePrefixPreprocessor | AutomateSuffixPreprocessor | AutomateUrlEncodePreprocessor | AutomateWorkflowPreprocessor
+union AutomatePreprocessorOptions =
+  | AutomatePrefixPreprocessor
+  | AutomateSuffixPreprocessor
+  | AutomateUrlEncodePreprocessor
+  | AutomateWorkflowPreprocessor
 
 input AutomatePreprocessorOptionsInput @oneOf {
   prefix: AutomatePrefixPreprocessorInput
@@ -529,70 +633,88 @@ input AutomatePreprocessorOptionsInput @oneOf {
 }
 
 type AutomateRedirectSetting {
-  strategy: RedirectStrategy!
   max: Int!
+  strategy: RedirectStrategy!
 }
 
 input AutomateRedirectSettingInput {
-  strategy: RedirectStrategy!
   max: Int!
+  strategy: RedirectStrategy!
 }
 
 type AutomateRetryOnFailureSetting {
-  maximumRetries: Int!
   backoff: Int!
+  maximumRetries: Int!
 }
 
 input AutomateRetryOnFailureSettingInput {
-  maximumRetries: Int!
   backoff: Int!
+  maximumRetries: Int!
 }
 
 type AutomateSession {
-  id: ID!
-  name: String!
   connection: ConnectionInfo!
-  raw: Blob!
-  settings: AutomateSettings!
   createdAt: Timestamp!
   entries: [AutomateEntry!]!
+  id: ID!
+  name: String!
+  raw: Blob!
+  settings: AutomateSettings!
 }
 
 type AutomateSessionConnection {
-  pageInfo: PageInfo!
-  edges: [AutomateSessionEdge!]!
-  nodes: [AutomateSession!]!
-  snapshot: Snapshot!
   count: Count!
+  """
+  A list of edges.
+  """
+  edges: [AutomateSessionEdge!]!
+  """
+  A list of nodes.
+  """
+  nodes: [AutomateSession!]!
+  """
+  Information to aid in pagination.
+  """
+  pageInfo: PageInfo!
+  snapshot: Snapshot!
 }
 
+"""
+An edge in a connection.
+"""
 type AutomateSessionEdge {
-  node: AutomateSession!
+  """
+  A cursor for use in pagination
+  """
   cursor: String!
+  """
+  The item at the end of the edge
+  """
+  node: AutomateSession!
 }
 
 type AutomateSettings {
+  closeConnection: Boolean!
+  concurrency: AutomateConcurrencySetting!
+  extractors: [AutomateExtractor!]!
   payloads: [AutomatePayload!]!
   placeholders: [AutomatePlaceholder!]!
   redirect: AutomateRedirectSetting!
-  strategy: AutomatePayloadStrategy!
-  concurrency: AutomateConcurrencySetting!
   retryOnFailure: AutomateRetryOnFailureSetting!
-  closeConnection: Boolean!
+  strategy: AutomatePayloadStrategy!
   updateContentLength: Boolean!
-  extractors: [AutomateExtractor!]!
 }
 
 input AutomateSettingsInput {
+  closeConnection: Boolean!
+  concurrency: AutomateConcurrencySettingInput!
+  extractors: [AutomateExtractorInput!]!
   payloads: [AutomatePayloadInput!]!
   placeholders: [AutomatePlaceholderInput!]!
   redirect: AutomateRedirectSettingInput!
-  strategy: AutomatePayloadStrategy!
-  concurrency: AutomateConcurrencySettingInput!
   retryOnFailure: AutomateRetryOnFailureSettingInput!
-  closeConnection: Boolean!
+  strategy: AutomatePayloadStrategy!
   updateContentLength: Boolean!
-  extractors: [AutomateExtractorInput!]!
 }
 
 type AutomateSimpleListPayload {
@@ -612,42 +734,60 @@ input AutomateSuffixPreprocessorInput {
 }
 
 type AutomateTask {
+  entry: AutomateEntry!
   id: ID!
   paused: Boolean!
-  entry: AutomateEntry!
 }
 
 type AutomateTaskConnection {
-  pageInfo: PageInfo!
-  edges: [AutomateTaskEdge!]!
-  nodes: [AutomateTask!]!
-  snapshot: Snapshot!
   count: Count!
+  """
+  A list of edges.
+  """
+  edges: [AutomateTaskEdge!]!
+  """
+  A list of nodes.
+  """
+  nodes: [AutomateTask!]!
+  """
+  Information to aid in pagination.
+  """
+  pageInfo: PageInfo!
+  snapshot: Snapshot!
 }
 
+"""
+An edge in a connection.
+"""
 type AutomateTaskEdge {
-  node: AutomateTask!
+  """
+  A cursor for use in pagination
+  """
   cursor: String!
+  """
+  The item at the end of the edge
+  """
+  node: AutomateTask!
 }
 
 enum AutomateTaskErrorReason {
-  INVALID_HOSTED_FILE
   INTERNAL
+  INVALID_HOSTED_FILE
 }
 
 type AutomateTaskUserError implements UserError {
-  reason: AutomateTaskErrorReason!
   code: String!
+  reason: AutomateTaskErrorReason!
 }
 
 type AutomateUrlEncodePreprocessor {
-  nonAscii: Boolean!
   charset: String
+  nonAscii: Boolean!
 }
 
 input AutomateUrlEncodePreprocessorInput {
-  nonAscii: Boolean!
   charset: String
+  nonAscii: Boolean!
 }
 
 type AutomateWorkflowPreprocessor {
@@ -659,15 +799,15 @@ input AutomateWorkflowPreprocessorInput {
 }
 
 type Backup {
+  createdAt: DateTime!
+  downloadUri: Uri
   id: ID!
   name: String!
-  updatedAt: DateTime!
-  createdAt: DateTime!
   path: String!
-  status: BackupStatus!
-  size: Int!
-  downloadUri: Uri
   project: Project
+  size: Int!
+  status: BackupStatus!
+  updatedAt: DateTime!
 }
 
 enum BackupErrorReason {
@@ -676,19 +816,19 @@ enum BackupErrorReason {
 }
 
 input BackupSource @oneOf {
-  file: Upload
   backupId: ID
+  file: Upload
 }
 
 enum BackupStatus {
   DONE
-  PROCESSING
   ERROR
+  PROCESSING
 }
 
 type BackupTask {
-  id: ID!
   backup: Backup!
+  id: ID!
 }
 
 union BackupTaskError = BackupUserError | InternalUserError | OtherUserError
@@ -700,6 +840,9 @@ type BackupUserError implements UserError {
 
 input BedrockProviderConfigurationInput {
   region: String!
+  """
+  Requests stay signed for the region, so only a transparent proxy works.
+  """
   url: Url
 }
 
@@ -709,11 +852,11 @@ scalar Blob
 
 type Browser {
   id: ID!
-  version: String!
   installedAt: DateTime!
+  latest: Boolean!
   path: String!
   size: Int!
-  latest: Boolean!
+  version: String!
 }
 
 type BrowserRequest {
@@ -755,9 +898,10 @@ type Certificate {
 
 enum CertificateErrorReason {
   INVALID_CERTIFICATE
-  INVALID_PRIVATE_KEY
-  INVALID_PASSWORD
   INVALID_P12
+  INVALID_PASSWORD
+  INVALID_PRIVATE_KEY
+  UNABLE_TO_READ
 }
 
 input CertificateInput @oneOf {
@@ -774,6 +918,13 @@ type CertificateUserError implements UserError {
   reason: CertificateErrorReason!
 }
 
+union ClearOOBInteractionsError = PermissionDeniedUserError | ReadOnlyUserError | OtherUserError
+
+type ClearOOBInteractionsPayload {
+  deletedIds: [ID!]
+  error: ClearOOBInteractionsError
+}
+
 type ClearReplayEntryDraftPayload {
   entry: ReplayEntry
 }
@@ -782,9 +933,29 @@ type ClearSitemapEntriesPayload {
   deletedIds: [ID!]!
 }
 
+type ClientCertificate {
+  allowlist: [String!]
+  denylist: [String!]
+  enabled: Boolean!
+  id: ID!
+  metadata: ImportCertificateMetadata!
+  rank: String!
+}
+
+union ClientCertificateError = InvalidGlobTermsUserError | CertificateUserError | OtherUserError
+
+input ClientCertificateInputKind @oneOf {
+  p12: ClientCertificateInputP12
+}
+
+input ClientCertificateInputP12 {
+  file: Upload!
+  password: Sensitive!
+}
+
 enum CloudErrorReason {
-  UNEXPECTED
   UNAVAILABLE
+  UNEXPECTED
 }
 
 type CloudStatus {
@@ -792,64 +963,100 @@ type CloudStatus {
 }
 
 type CloudUser {
+  assistantUsage: AssistantUsage! @cloud
   id: ID!
-  profile: UserProfile!
-  settings: UserSettings
-  assistantUsage: AssistantUsage!
   plugins: [PluginFrontend!]!
+  portableSettings: PortableSettings!
+  previewPortableSettings(
+    data: JSON!
+    subsets: [PortableSettingsSubset!]! = []
+  ): PortableSettingsPreview!
+  profile: UserProfile! @cloud
+  settings: UserSettings
 }
 
 type CloudUserError implements UserError {
-  reason: CloudErrorReason!
   code: String!
+  reason: CloudErrorReason!
+}
+
+enum CompressStage {
+  APPLY
+  CLEAN
+  TRAIN
+}
+
+type CompressTask implements Task {
+  createdAt: DateTime!
+  id: ID!
+  percent: Int!
+  projectId: ID!
+  samplesDone: Int!
+  samplesTarget: Int!
+  stage: CompressStage!
+}
+
+enum CompressionState {
+  APPLYING
+  COMPRESSED
+  NOT_COMPRESSED
+  TRAINING
 }
 
 type ConnectionInfo {
-  host: String!
-  port: Port!
-  isTLS: Boolean!
   SNI: String
+  host: String!
+  isTLS: Boolean!
+  port: Port!
 }
 
 input ConnectionInfoInput {
-  host: String!
-  port: Port!
-  isTLS: Boolean!
   SNI: String
+  host: String!
+  isTLS: Boolean!
+  port: Port!
 }
 
 type Count {
-  value: Int!
   snapshot: Snapshot!
+  value: Int!
 }
 
 union CreateAIModelError = UnknownIdUserError | NameTakenUserError | AIUserError | OtherUserError
 
 input CreateAIModelInput {
-  providerId: ID!
-  name: String!
-  displayName: String!
   capabilities: AIModelCapabilitiesInput!
-  reasoningEfforts: [AIReasoningEffort!]
+  displayName: String!
   limits: AIModelLimitsInput
+  """
+  The model id sent to the provider.
+  """
+  name: String!
+  providerId: ID!
+  reasoningEfforts: [AIReasoningEffort!]
 }
 
 type CreateAIModelPayload {
-  model: AIModel
   error: CreateAIModelError
+  model: AIModel
 }
 
-union CreateAIProviderError = AliasTakenUserError | AIUserError | PermissionDeniedUserError | CloudUserError | OtherUserError
+union CreateAIProviderError =
+  | AliasTakenUserError
+  | AIUserError
+  | PermissionDeniedUserError
+  | CloudUserError
+  | OtherUserError
 
 input CreateAIProviderInput {
   alias: Alias!
-  configuration: AIProviderConfigurationInput!
   auth: AIProviderAuthInput
+  configuration: AIProviderConfigurationInput!
 }
 
 type CreateAIProviderPayload {
-  provider: AIProvider
   error: CreateAIProviderError
+  provider: AIProvider
 }
 
 union CreateAssistantSessionError = PermissionDeniedUserError | CloudUserError | OtherUserError
@@ -860,8 +1067,8 @@ input CreateAssistantSessionInput {
 }
 
 type CreateAssistantSessionPayload {
-  session: AssistantSession
   error: CreateAssistantSessionError
+  session: AssistantSession
 }
 
 input CreateAutomateSessionInput {
@@ -875,33 +1082,37 @@ type CreateAutomateSessionPayload {
 union CreateBackupError = TaskInProgressUserError | OtherUserError
 
 type CreateBackupPayload {
-  task: BackupTask
   error: CreateBackupError
+  task: BackupTask
 }
 
 union CreateDNSRewriteError = UnknownIdUserError | OtherUserError
 
 input CreateDNSRewriteInput {
-  resolution: DNSResolverInput!
   allowlist: [String!]!
   denylist: [String!]!
+  resolution: DNSResolverInput!
 }
 
 type CreateDNSRewritePayload {
-  rewrite: DNSRewrite
   error: CreateDNSRewriteError
+  rewrite: DNSRewrite
 }
 
 input CreateDNSUpstreamInput {
-  name: String!
   ip: String!
+  name: String!
 }
 
 type CreateDNSUpstreamPayload {
   upstream: DNSUpstream!
 }
 
-union CreateEnvironmentError = NameTakenUserError | PermissionDeniedUserError | CloudUserError | OtherUserError
+union CreateEnvironmentError =
+  | NameTakenUserError
+  | PermissionDeniedUserError
+  | CloudUserError
+  | OtherUserError
 
 input CreateEnvironmentInput {
   name: String!
@@ -913,56 +1124,80 @@ type CreateEnvironmentPayload {
   error: CreateEnvironmentError
 }
 
-union CreateFilterPresetError = NameTakenUserError | AliasTakenUserError | PermissionDeniedUserError | CloudUserError | OtherUserError
+union CreateFilterPresetError =
+  | NameTakenUserError
+  | AliasTakenUserError
+  | PermissionDeniedUserError
+  | CloudUserError
+  | OtherUserError
 
 input CreateFilterPresetInput {
-  name: String!
   alias: Alias!
   clause: QueryInput!
   global: Boolean!
+  name: String!
 }
 
 type CreateFilterPresetPayload {
-  filter: FilterPreset
   error: CreateFilterPresetError
+  filter: FilterPreset
 }
 
 union CreateFindingError = UnknownIdUserError | OtherUserError
 
 input CreateFindingInput {
-  title: String!
+  dedupeKey: String
   description: String
   reporter: String!
-  dedupeKey: String
+  title: String!
 }
 
 type CreateFindingPayload {
-  finding: Finding
   error: CreateFindingError
+  finding: Finding
+}
+
+union CreateOOBSessionError =
+  | OOBUserError
+  | PermissionDeniedUserError
+  | ReadOnlyUserError
+  | OtherUserError
+
+type CreateOOBSessionPayload {
+  error: CreateOOBSessionError
+  session: OOBSession
 }
 
 input CreateProjectInput {
+  compressed: Boolean! = false
   name: String!
   temporary: Boolean!
 }
 
 type CreateProjectPayload {
-  project: Project
   error: CreateProjectPayloadError
+  project: Project
 }
 
-union CreateProjectPayloadError = NameTakenUserError | PermissionDeniedUserError | CloudUserError | OtherUserError
+union CreateProjectPayloadError =
+  | NameTakenUserError
+  | PermissionDeniedUserError
+  | CloudUserError
+  | OtherUserError
 
-union CreateReplayPipelineHttpSessionError = PermissionDeniedUserError | CloudUserError | OtherUserError
+union CreateReplayPipelineHttpSessionError =
+  | PermissionDeniedUserError
+  | CloudUserError
+  | OtherUserError
 
 type CreateReplayPipelineHttpSessionPayload {
-  session: ReplaySessionHttpPipeline
   error: CreateReplayPipelineHttpSessionError
+  session: ReplaySessionHttpPipeline
 }
 
 input CreateReplayPipelineSessionInput {
-  requestSources: [RequestSourceInput!]!
   collectionId: ID
+  requestSources: [RequestSourceInput!]!
   settings: ReplaySessionHttpPipelineSettingsInput!
 }
 
@@ -977,28 +1212,28 @@ type CreateReplaySessionCollectionPayload {
 union CreateReplaySessionError = PermissionDeniedUserError | CloudUserError | OtherUserError
 
 input CreateReplaySessionInput {
-  requestSource: RequestSourceInput
   collectionId: ID
-  settings: ReplaySessionSettingsInput
   kind: ReplaySessionKind!
+  requestSource: RequestSourceInput
+  settings: ReplaySessionSettingsInput
 }
 
 type CreateReplaySessionPayload {
-  session: ReplaySession
   error: CreateReplaySessionError
+  session: ReplaySession
 }
 
 input CreateRequestInput {
   host: String!
+  isTls: Boolean!
   method: String!
   path: String!
   port: Int!
-  raw: Blob!
-  isTls: Boolean!
-  sni: String
   query: String!
-  source: Source!
+  raw: Blob!
   response: CreateResponseInput
+  sni: String
+  source: Source!
 }
 
 type CreateRequestPayload {
@@ -1007,22 +1242,22 @@ type CreateRequestPayload {
 }
 
 input CreateResponseInput {
-  statusCode: Int!
   raw: Blob!
   roundtripTime: Int!
+  statusCode: Int!
 }
 
 union CreateScopeError = InvalidGlobTermsUserError | OtherUserError
 
 input CreateScopeInput {
-  name: String!
   allowlist: [String!]!
   denylist: [String!]!
+  name: String!
 }
 
 type CreateScopePayload {
-  scope: Scope
   error: CreateScopeError
+  scope: Scope
 }
 
 union CreateSitemapEntriesError = UnknownIdUserError | OtherUserError
@@ -1043,22 +1278,22 @@ union CreateTamperRuleError = InvalidRegexUserError | InvalidHTTPQLUserError | O
 
 input CreateTamperRuleInput {
   collectionId: ID!
+  condition: QueryInput
   name: String!
   section: TamperSectionInput!
-  condition: QueryInput
   sources: [Source!]!
 }
 
 type CreateTamperRulePayload {
-  rule: TamperRule
   error: CreateTamperRuleError
+  rule: TamperRule
 }
 
 input CreateUpstreamPluginInput {
-  enabled: Boolean!
-  pluginId: ID!
   allowlist: [String!]!
   denylist: [String!]!
+  enabled: Boolean!
+  pluginId: ID!
 }
 
 type CreateUpstreamPluginPayload {
@@ -1066,11 +1301,11 @@ type CreateUpstreamPluginPayload {
 }
 
 input CreateUpstreamProxyHttpInput {
-  enabled: Boolean!
-  connection: ConnectionInfoInput!
-  auth: UpstreamProxyAuthInput
   allowlist: [String!]!
+  auth: UpstreamProxyAuthInput
+  connection: ConnectionInfoInput!
   denylist: [String!]!
+  enabled: Boolean!
 }
 
 type CreateUpstreamProxyHttpPayload {
@@ -1078,12 +1313,12 @@ type CreateUpstreamProxyHttpPayload {
 }
 
 input CreateUpstreamProxySocksInput {
-  enabled: Boolean!
-  connection: ConnectionInfoInput!
-  auth: UpstreamProxyAuthInput
-  includeDns: Boolean!
   allowlist: [String!]!
+  auth: UpstreamProxyAuthInput
+  connection: ConnectionInfoInput!
   denylist: [String!]!
+  enabled: Boolean!
+  includeDns: Boolean!
 }
 
 type CreateUpstreamProxySocksPayload {
@@ -1098,8 +1333,8 @@ input CreateWorkflowInput {
 }
 
 type CreateWorkflowPayload {
-  workflow: Workflow
   error: CreateWorkflowError
+  workflow: Workflow
 }
 
 type CreatedAIProviderPayload {
@@ -1123,8 +1358,8 @@ type CreatedAssistantSessionPayload {
 union CreatedAuthenticationTokenError = AuthenticationUserError | InternalUserError | OtherUserError
 
 type CreatedAuthenticationTokenPayload {
-  token: AuthenticationToken
   error: CreatedAuthenticationTokenError
+  token: AuthenticationToken
 }
 
 type CreatedAutomateEntryPayload {
@@ -1192,10 +1427,19 @@ type CreatedLogLinesPayload {
   lines: [LogLine!]!
 }
 
+type CreatedOOBInteractionPayload {
+  interactionEdge: OOBInteractionEdge!
+  snapshot: Snapshot!
+}
+
+type CreatedOOBSessionPayload {
+  session: OOBSession!
+}
+
 type CreatedPluginEventPayload {
-  pluginId: ID!
-  eventName: String!
   eventArgs: [JsonRaw!]!
+  eventName: String!
+  pluginId: ID!
 }
 
 type CreatedPluginPackagePayload {
@@ -1227,16 +1471,16 @@ type CreatedScopePayload {
 }
 
 type CreatedSitemapEntryPayload {
-  sitemapEntryEdge: SitemapEntryEdge!
-  requestEdge(order: RequestResponseOrderInput): RequestEdge
   ancestorIds: [ID!]!
+  requestEdge(order: RequestResponseOrderInput): RequestEdge
+  sitemapEntryEdge: SitemapEntryEdge!
   snapshot: Snapshot!
 }
 
 type CreatedStreamPayload {
-  streamEdge(order: StreamOrderInput): StreamEdge!
   requestIds: [ID!]!
   snapshot: Snapshot!
+  streamEdge(order: StreamOrderInput): StreamEdge!
 }
 
 type CreatedStreamWsMessagePayload {
@@ -1271,8 +1515,11 @@ type CreatedWorkflowPayload {
 }
 
 type CurrentProject {
-  project: Project!
   config: ProjectConfig!
+  project: Project!
+  """
+  Defines if the selected project is read-only
+  """
   readOnly: Boolean!
 }
 
@@ -1302,17 +1549,17 @@ input DNSIpResolverInput {
 union DNSResolver = DNSIpResolver | DNSUpstreamResolver
 
 input DNSResolverInput @oneOf {
-  upstream: DNSUpstreamResolverInput
   ip: DNSIpResolverInput
+  upstream: DNSUpstreamResolverInput
 }
 
 type DNSRewrite {
-  id: ID!
-  rank: Rank!
-  enabled: Boolean!
-  resolution: DNSResolver!
   allowlist: [String!]!
   denylist: [String!]!
+  enabled: Boolean!
+  id: ID!
+  rank: Rank!
+  resolution: DNSResolver!
 }
 
 type DNSUpstream {
@@ -1333,19 +1580,28 @@ interface DataExport {
   id: ID!
 }
 
+"""
+An edge in a connection.
+"""
 type DataExportEdge {
-  node: DataExport!
+  """
+  A cursor for use in pagination
+  """
   cursor: String!
+  """
+  The item at the end of the edge
+  """
+  node: DataExport!
 }
 
 enum DataExportFormat {
-  JSON
   CSV
+  JSON
 }
 
 type DataExportOnDemand implements DataExport {
-  id: ID!
   downloadUri: Uri!
+  id: ID!
 }
 
 input DataExportSettingsInput {
@@ -1354,50 +1610,62 @@ input DataExportSettingsInput {
 }
 
 enum DataExportStatus {
-  DONE
-  PROCESSING
-  ERROR
   CANCELLED
+  DONE
+  ERROR
+  PROCESSING
 }
 
 type DataExportStored implements DataExport {
-  id: ID!
-  format: DataExportFormat!
-  name: String!
-  error: String
   createdAt: DateTime!
-  path: String!
-  status: DataExportStatus!
-  size: Int!
   downloadUri: Uri
+  error: String
+  format: DataExportFormat!
+  id: ID!
+  name: String!
+  path: String!
+  size: Int!
+  status: DataExportStatus!
 }
 
 type DataExportTask implements Task {
-  id: ID!
   createdAt: DateTime!
   export: DataExport!
+  id: ID!
 }
 
 type DataImportResult {
+  errors: [String!]!
   id: ID!
   summary: DataImportSummary
-  errors: [String!]!
 }
 
-union DataImportSummary = TamperSummary | FindingsSummary | PluginPackageDataSummary
+union DataImportSummary =
+  | TamperSummary
+  | FindingsSummary
+  | PluginPackageDataSummary
+  | PortableSettingsSummary
 
+"""
+A datetime with timezone offset.
+
+The input is a string in RFC3339 format, e.g. "2022-01-12T04:00:19.12345Z"
+or "2022-01-12T04:00:19+03:00". The output is also a string in RFC3339
+format, but it is always normalized to the UTC (Z) offset, e.g.
+"2022-01-12T04:00:19.12345Z".
+"""
 scalar DateTime
 
 union DefinePluginPackageDataError = UnknownIdUserError | OtherUserError
 
 input DefinePluginPackageDataInput {
-  key: String!
   flags: PluginPackageDataFlagsInput!
+  key: String!
 }
 
 type DefinePluginPackageDataPayload {
-  success: Boolean!
   error: DefinePluginPackageDataError
+  success: Boolean!
 }
 
 union DeleteAIModelError = UnknownIdUserError | OtherUserError
@@ -1438,6 +1706,10 @@ type DeleteBackupPayload {
 
 type DeleteBrowserPayload {
   deletedId: ID
+}
+
+type DeleteClientCertificatePayload {
+  id: ID!
 }
 
 type DeleteDNSRewritePayload {
@@ -1487,8 +1759,8 @@ type DeleteInterceptEntriesPayload {
 }
 
 type DeleteInterceptEntriesTask {
-  id: ID!
   deletedEntryIds: [ID!]!
+  id: ID!
 }
 
 union DeleteInterceptEntriesTaskError = InternalUserError | OtherUserError
@@ -1503,8 +1775,8 @@ type DeleteInterceptEntryPayload {
 union DeletePluginPackageDataError = UnknownIdUserError | OtherUserError
 
 type DeletePluginPackageDataPayload {
-  success: Boolean!
   error: DeletePluginPackageDataError
+  success: Boolean!
 }
 
 type DeleteProjectPayload {
@@ -1534,8 +1806,8 @@ type DeleteSitemapEntriesPayload {
 }
 
 type DeleteStreamWsMessageTask implements Task {
-  id: ID!
   createdAt: DateTime!
+  id: ID!
 }
 
 type DeleteTamperRuleCollectionPayload {
@@ -1588,9 +1860,9 @@ union DeletedAutomateTaskError = AutomateTaskUserError | OtherUserError
 
 type DeletedAutomateTaskPayload {
   deletedAutomateTaskId: ID!
-  status: TaskStatus!
   error: DeletedAutomateTaskError
   snapshot: Snapshot!
+  status: TaskStatus!
 }
 
 type DeletedBackupPayload {
@@ -1599,6 +1871,10 @@ type DeletedBackupPayload {
 
 type DeletedBrowserPayload {
   deletedBrowserId: ID!
+}
+
+type DeletedClientCertificatePayload {
+  id: ID!
 }
 
 type DeletedDNSRewritePayload {
@@ -1642,9 +1918,14 @@ type DeletedInterceptMessagePayload {
   snapshot: Snapshot!
 }
 
+type DeletedOOBInteractionsPayload {
+  deletedInteractionIds: [ID!]!
+  snapshot: Snapshot!
+}
+
 type DeletedPluginPackageDataPayload {
-  packageId: ID!
   key: String!
+  packageId: ID!
 }
 
 type DeletedPluginPackagePayload {
@@ -1713,30 +1994,36 @@ type DuplicateAutomateSessionPayload {
   session: AutomateSession
 }
 
+type DuplicatePortableSettings {
+  rejected: [JSON!]!
+  selected: JSON!
+  setting: PortableSettingRef!
+}
+
 scalar Duration
 
 type Environment {
   id: ID!
   name: String!
-  version: Int!
   variables: [EnvironmentVariable!]!
+  version: Int!
 }
 
 type EnvironmentContext {
-  selected: Environment
   global: Environment
+  selected: Environment
 }
 
 type EnvironmentVariable {
+  kind: EnvironmentVariableKind!
   name: String!
   value: String!
-  kind: EnvironmentVariableKind!
 }
 
 input EnvironmentVariableInput {
+  kind: EnvironmentVariableKind!
   name: String!
   value: String!
-  kind: EnvironmentVariableKind!
 }
 
 enum EnvironmentVariableKind {
@@ -1756,20 +2043,20 @@ input ExportAutomateEntriesInput {
 }
 
 type ExportAutomateEntriesPayload {
-  export: DataExportOnDemand
   error: ExportAutomateEntriesError
+  export: DataExportOnDemand
 }
 
 union ExportFindingsError = PermissionDeniedUserError | OtherUserError
 
 input ExportFindingsInput @oneOf {
-  ids: [ID!]
   filter: FilterClauseFindingInput
+  ids: [ID!]
 }
 
 type ExportFindingsPayload {
-  export: DataExportOnDemand
   error: ExportFindingsError
+  export: DataExportOnDemand
 }
 
 union ExportPluginPackageDataError = PermissionDeniedUserError | OtherUserError
@@ -1779,8 +2066,15 @@ input ExportPluginPackageDataInput {
 }
 
 type ExportPluginPackageDataPayload {
-  export: DataExportOnDemand
   error: ExportPluginPackageDataError
+  export: DataExportOnDemand
+}
+
+input ExportPortableSettingsInput {
+  """
+  Subsets to export; omitted or empty means all of them.
+  """
+  subsets: [PortableSettingsSubset!]! = []
 }
 
 union ExportSitemapEntriesError = PermissionDeniedUserError | OtherUserError
@@ -1795,8 +2089,8 @@ input ExportSitemapEntriesInput {
 }
 
 type ExportSitemapEntriesPayload {
-  export: DataExportOnDemand
   error: ExportSitemapEntriesError
+  export: DataExportOnDemand
 }
 
 union ExportTamperError = PermissionDeniedUserError | OtherUserError
@@ -1806,8 +2100,8 @@ input ExportTamperInput {
 }
 
 type ExportTamperPayload {
-  export: DataExportOnDemand
   error: ExportTamperError
+  export: DataExportOnDemand
 }
 
 enum FailureBehavior {
@@ -1820,51 +2114,88 @@ input FilterClauseFindingInput {
 }
 
 type FilterPreset {
-  id: ID!
-  name: String!
   alias: Alias!
   clause: Query!
   global: Boolean!
+  id: ID!
+  name: String!
 }
 
+"""
+An edge in a connection.
+"""
 type FilterPresetEdge {
-  node: FilterPreset!
+  """
+  A cursor for use in pagination
+  """
   cursor: String!
+  """
+  The item at the end of the edge
+  """
+  node: FilterPreset!
+}
+
+type FilteredInterceptEntry {
+  filteredEntryId: ID!
+  snapshot: Snapshot!
+}
+
+type FilteredRequest {
+  filteredRequestId: ID!
+  snapshot: Snapshot!
 }
 
 type Finding {
-  id: ID!
-  title: String!
+  createdAt: Timestamp!
+  dedupeKey: String
   description: String
+  hidden: Boolean!
   host: String!
+  id: ID!
   path: String!
   reporter: String!
-  dedupeKey: String
-  hidden: Boolean!
-  createdAt: Timestamp!
   request: Request!
+  title: String!
 }
 
 type FindingConnection {
-  pageInfo: PageInfo!
-  edges: [FindingEdge!]!
-  nodes: [Finding!]!
-  snapshot: Snapshot!
   count: Count!
+  """
+  A list of edges.
+  """
+  edges: [FindingEdge!]!
+  """
+  A list of nodes.
+  """
+  nodes: [Finding!]!
+  """
+  Information to aid in pagination.
+  """
+  pageInfo: PageInfo!
+  snapshot: Snapshot!
 }
 
+"""
+An edge in a connection.
+"""
 type FindingEdge {
-  node: Finding!
+  """
+  A cursor for use in pagination
+  """
   cursor: String!
+  """
+  The item at the end of the edge
+  """
+  node: Finding!
 }
 
 enum FindingOrderBy {
-  ID
-  TITLE
+  CREATED_AT
   HOST
+  ID
   PATH
   REPORTER
-  CREATED_AT
+  TITLE
 }
 
 input FindingOrderInput {
@@ -1881,19 +2212,22 @@ type FinishedBackupTaskCancelled {
 }
 
 type FinishedBackupTaskError {
-  taskId: ID!
   error: BackupTaskError!
+  taskId: ID!
 }
 
-union FinishedBackupTaskPayload = FinishedBackupTaskSuccess | FinishedBackupTaskError | FinishedBackupTaskCancelled
+union FinishedBackupTaskPayload =
+  | FinishedBackupTaskSuccess
+  | FinishedBackupTaskError
+  | FinishedBackupTaskCancelled
 
 type FinishedBackupTaskSuccess {
   task: BackupTask!
 }
 
 type FinishedDeleteInterceptEntriesTaskPayload {
-  task: DeleteInterceptEntriesTask!
   error: DeleteInterceptEntriesTaskError
+  task: DeleteInterceptEntriesTask!
 }
 
 type FinishedRestoreBackupTaskCancelled {
@@ -1901,20 +2235,23 @@ type FinishedRestoreBackupTaskCancelled {
 }
 
 type FinishedRestoreBackupTaskError {
-  taskId: ID!
   error: RestoreBackupTaskError!
+  taskId: ID!
 }
 
-union FinishedRestoreBackupTaskPayload = FinishedRestoreBackupTaskSuccess | FinishedRestoreBackupTaskError | FinishedRestoreBackupTaskCancelled
+union FinishedRestoreBackupTaskPayload =
+  | FinishedRestoreBackupTaskSuccess
+  | FinishedRestoreBackupTaskError
+  | FinishedRestoreBackupTaskCancelled
 
 type FinishedRestoreBackupTaskSuccess {
   task: RestoreBackupTask!
 }
 
 type FinishedTaskPayload {
-  task: Task!
-  status: TaskStatus!
   error: UserError
+  status: TaskStatus!
+  task: Task!
 }
 
 input ForwardInterceptMessageInput @oneOf {
@@ -1928,13 +2265,13 @@ type ForwardInterceptMessagePayload {
 }
 
 input ForwardInterceptRequestMessageInput {
-  updateRaw: Blob!
   updateContentLength: Boolean!
+  updateRaw: Blob!
 }
 
 input ForwardInterceptResponseMessageInput {
-  updateRaw: Blob!
   updateContentLength: Boolean!
+  updateRaw: Blob!
 }
 
 input ForwardInterceptStreamWsMessageInput {
@@ -1955,24 +2292,33 @@ type GlobalConfigProject {
   selectProjectId: ID
 }
 
-union GlobalizeWorkflowError = UnknownIdUserError | ReadOnlyUserError | WorkflowUserError | OtherUserError
+union GlobalizeWorkflowError =
+  | UnknownIdUserError
+  | ReadOnlyUserError
+  | WorkflowUserError
+  | OtherUserError
 
 type GlobalizeWorkflowPayload {
-  workflow: Workflow
   error: GlobalizeWorkflowError
+  workflow: Workflow
 }
 
 union GuestAuthenticationError = PermissionDeniedUserError | OtherUserError
 
 type GuestAuthenticationPayload {
-  token: AuthenticationToken
   error: GuestAuthenticationError
+  token: AuthenticationToken
 }
 
 type GuestUser {
   id: ID!
-  settings: UserSettings
   plugins: [PluginFrontend!]!
+  portableSettings: PortableSettings!
+  previewPortableSettings(
+    data: JSON!
+    subsets: [PortableSettingsSubset!]! = []
+  ): PortableSettingsPreview!
+  settings: UserSettings
 }
 
 type HTTPQL {
@@ -1997,36 +2343,73 @@ type HideFindingsPayload {
 }
 
 type HostedFile {
+  createdAt: DateTime!
   id: ID!
   name: String!
-  updatedAt: DateTime!
-  createdAt: DateTime!
   path: String!
-  status: HostedFileStatus!
   size: Int!
+  status: HostedFileStatus!
+  updatedAt: DateTime!
 }
 
 enum HostedFileStatus {
-  READY
   ERROR
+  READY
 }
 
 scalar Image
 
 union ImportCertificateError = CertificateUserError | OtherUserError
 
+type ImportCertificateFingerprint {
+  algorithm: String!
+  digest: String!
+}
+
 input ImportCertificateInput {
   certificate: CertificateInput!
+}
+
+type ImportCertificateMetadata {
+  fingerprint: ImportCertificateFingerprint!
+  issuer: ImportCertificateSubject!
+  subject: ImportCertificateSubject!
+  validity: ImportCertificateValidity!
 }
 
 type ImportCertificatePayload {
   error: ImportCertificateError
 }
 
+type ImportCertificateSubject {
+  commonName: String!
+  country: String!
+  organization: String!
+  organizationalUnit: String!
+}
+
+type ImportCertificateValidity {
+  notAfter: String!
+  notBefore: String!
+}
+
+input ImportClientCertificateInput {
+  allowlist: [String!]
+  denylist: [String!]
+  enabled: Boolean!
+  global: Boolean!
+  kind: ClientCertificateInputKind!
+}
+
+type ImportClientCertificatePayload {
+  certificate: ClientCertificate
+  error: ClientCertificateError
+}
+
 input ImportDataInput @oneOf {
-  tamper: ImportTamperRuleInput
   findings: ImportFindingsInput
   pluginPackageData: ImportPluginPackageDataInput
+  tamper: ImportTamperRuleInput
 }
 
 input ImportFindingsInput {
@@ -2041,6 +2424,10 @@ input ImportTamperRuleInput {
   file: Upload!
 }
 
+type ImportedClientCertificatePayload {
+  certificate: ClientCertificate!
+}
+
 union InstallBrowserError = UnsupportedPlatformUserError | CloudUserError | OtherUserError
 
 type InstallBrowserPayload {
@@ -2051,31 +2438,35 @@ type InstallBrowserPayload {
 union InstallPluginPackageError = PluginUserError | StoreUserError | CloudUserError | OtherUserError
 
 input InstallPluginPackageInput {
-  source: PluginPackageSource!
   force: Boolean
+  source: PluginPackageSource!
 }
 
 type InstallPluginPackagePayload {
-  package: PluginPackage
   error: InstallPluginPackageError
+  package: PluginPackage
 }
 
-union InstallPluginPackagesError = PluginUserError | StoreUserError | CloudUserError | OtherUserError
+union InstallPluginPackagesError =
+  | PluginUserError
+  | StoreUserError
+  | CloudUserError
+  | OtherUserError
 
 input InstallPluginPackagesInput {
-  sources: [PluginPackageSource!]!
   force: Boolean
+  sources: [PluginPackageSource!]!
 }
 
 type InstallPluginPackagesPayload {
-  packages: [PluginPackage!]!
   errors: [InstallPluginPackagesError!]!
+  packages: [PluginPackage!]!
 }
 
 type InstanceSettings {
   analytic: AnalyticStatus!
-  onboarding: OnboardingState!
   network: NetworkState!
+  onboarding: OnboardingState!
 }
 
 type InterceptEntry {
@@ -2084,16 +2475,34 @@ type InterceptEntry {
 }
 
 type InterceptEntryConnection {
-  pageInfo: PageInfo!
-  edges: [InterceptEntryEdge!]!
-  nodes: [InterceptEntry!]!
-  snapshot: Snapshot!
   count: Count!
+  """
+  A list of edges.
+  """
+  edges: [InterceptEntryEdge!]!
+  """
+  A list of nodes.
+  """
+  nodes: [InterceptEntry!]!
+  """
+  Information to aid in pagination.
+  """
+  pageInfo: PageInfo!
+  snapshot: Snapshot!
 }
 
+"""
+An edge in a connection.
+"""
 type InterceptEntryEdge {
-  node: InterceptEntry!
+  """
+  A cursor for use in pagination
+  """
   cursor: String!
+  """
+  The item at the end of the edge
+  """
+  node: InterceptEntry!
 }
 
 type InterceptEntryOffset {
@@ -2130,30 +2539,48 @@ interface InterceptMessage {
 }
 
 type InterceptMessageConnection {
-  pageInfo: PageInfo!
-  edges: [InterceptMessageEdge!]!
-  nodes: [InterceptMessage!]!
-  snapshot: Snapshot!
   count: Count!
+  """
+  A list of edges.
+  """
+  edges: [InterceptMessageEdge!]!
+  """
+  A list of nodes.
+  """
+  nodes: [InterceptMessage!]!
+  """
+  Information to aid in pagination.
+  """
+  pageInfo: PageInfo!
+  snapshot: Snapshot!
 }
 
+"""
+An edge in a connection.
+"""
 type InterceptMessageEdge {
-  node: InterceptMessage!
+  """
+  A cursor for use in pagination
+  """
   cursor: String!
+  """
+  The item at the end of the edge
+  """
+  node: InterceptMessage!
 }
 
 type InterceptOptions {
   request: InterceptRequestOptions!
   response: InterceptResponseOptions!
-  streamWs: InterceptStreamWsOptions!
   scope: InterceptScopeOptions
+  streamWs: InterceptStreamWsOptions!
 }
 
 input InterceptOptionsInput {
   request: InterceptRequestOptionsInput!
   response: InterceptResponseOptionsInput!
-  streamWs: InterceptStreamWsOptionsInput!
   scope: InterceptScopeOptionsInput
+  streamWs: InterceptStreamWsOptionsInput!
 }
 
 type InterceptRequestMessage implements InterceptMessage {
@@ -2219,63 +2646,70 @@ type InternalUserError implements UserError {
 }
 
 type InvalidGlobTermsUserError implements UserError {
-  terms: [String!]!
   code: String!
+  terms: [String!]!
 }
 
 type InvalidHTTPQLUserError implements UserError {
-  query: String!
   code: String!
+  query: String!
 }
 
 type InvalidRangeUserError implements UserError {
-  range: Range!
   code: String!
+  range: Range!
 }
 
 type InvalidRegexUserError implements UserError {
-  term: String!
   code: String!
+  term: String!
 }
 
 type InvalidStreamQLUserError implements UserError {
-  query: String!
   code: String!
+  query: String!
 }
 
+"""
+A scalar that can represent any JSON value.
+"""
 scalar JSON
 
 scalar JsonObject
 
 scalar JsonRaw
 
-union LocalizeWorkflowError = UnknownIdUserError | ReadOnlyUserError | WorkflowUserError | OtherUserError
+union LocalizeWorkflowError =
+  | UnknownIdUserError
+  | ReadOnlyUserError
+  | WorkflowUserError
+  | OtherUserError
 
 type LocalizeWorkflowPayload {
-  workflow: Workflow
   error: LocalizeWorkflowError
+  workflow: Workflow
 }
 
 enum LogLevel {
-  TRACE
   DEBUG
-  INFO
-  WARN
   ERROR
+  INFO
+  TRACE
+  WARN
 }
 
 type LogLine {
-  timestamp: Timestamp!
   level: LogLevel!
-  target: String!
   message: String!
+  target: String!
+  timestamp: Timestamp!
 }
 
 union LogoutError = CloudUserError | OtherUserError
 
 type LogoutPayload {
-  success: Boolean!
   error: LogoutError
+  success: Boolean!
 }
 
 type MoveReplaySessionPayload {
@@ -2287,181 +2721,236 @@ type MoveTamperRulePayload {
 }
 
 type MutationRoot {
-  createAIProvider(input: CreateAIProviderInput!): CreateAIProviderPayload!
-  updateAIProvider(id: ID!, input: UpdateAIProviderInput!): UpdateAIProviderPayload!
-  deleteAIProvider(id: ID!): DeleteAIProviderPayload!
-  testAIProvider(input: TestAIProviderInput!): TestAIProviderPayload!
-  startAIProviderOAuthFlow(input: StartAIProviderOAuthFlowInput!): StartAIProviderOAuthFlowPayload!
-  createAIModel(input: CreateAIModelInput!): CreateAIModelPayload!
-  updateAIModel(id: ID!, input: UpdateAIModelInput!): UpdateAIModelPayload!
-  deleteAIModel(id: ID!): DeleteAIModelPayload!
-  track(input: TrackInput!): TrackPayload!
-  createAssistantSession(input: CreateAssistantSessionInput!): CreateAssistantSessionPayload!
-  sendAssistantMessage(sessionId: ID!, message: String): SendAssistantMessagePayload!
-  deleteAssistantSession(id: ID!): DeleteAssistantSessionPayload!
-  renameAssistantSession(id: ID!, name: String!): RenameAssistantSessionPayload!
-  logout: LogoutPayload!
-  refreshAuthenticationToken(refreshToken: Token!): RefreshAuthenticationTokenPayload!
-  startAuthenticationFlow: StartAuthenticationFlowPayload!
-  loginAsGuest: GuestAuthenticationPayload!
-  deleteAutomateEntries(ids: [ID!]!): DeleteAutomateEntriesPayload!
-  renameAutomateEntry(id: ID!, name: String!): RenameAutomateEntryPayload!
-  createAutomateSession(input: CreateAutomateSessionInput!): CreateAutomateSessionPayload!
-  deleteAutomateSession(id: ID!): DeleteAutomateSessionPayload!
-  duplicateAutomateSession(id: ID!): DuplicateAutomateSessionPayload!
-  renameAutomateSession(id: ID!, name: String!): RenameAutomateSessionPayload!
-  updateAutomateSession(id: ID!, input: UpdateAutomateSessionInput!): UpdateAutomateSessionPayload!
-  testExtractor(input: TestExtractorInput!): TestExtractorPayload!
+  applyPortableSettingsImport(input: ApplyPortableSettingsImportInput!): DataImportResult!
   cancelAutomateTask(id: ID!): CancelAutomateTaskPayload!
-  pauseAutomateTask(id: ID!): PauseAutomateTaskPayload!
-  resumeAutomateTask(id: ID!): ResumeAutomateTaskPayload!
-  startAutomateTask(automateSessionId: ID!): StartAutomateTaskPayload!
   cancelBackupTask(id: ID!): CancelBackupTaskPayload!
   cancelRestoreBackupTask(id: ID!): CancelRestoreBackupTaskPayload!
-  deleteBackup(id: ID!): DeleteBackupPayload!
-  renameBackup(id: ID!, name: String!): RenameBackupPayload!
-  createBackup(projectId: ID!): CreateBackupPayload!
-  restoreBackup(input: RestoreBackupInput!): RestoreBackupPayload!
-  deleteBrowser: DeleteBrowserPayload!
-  installBrowser: InstallBrowserPayload!
-  updateBrowser: UpdateBrowserPayload!
-  createDnsUpstream(input: CreateDNSUpstreamInput!): CreateDNSUpstreamPayload!
-  deleteDnsUpstream(id: ID!): DeleteDNSUpstreamPayload!
-  updateDnsUpstream(id: ID!, input: UpdateDNSUpstreamInput!): UpdateDNSUpstreamPayload!
-  createDnsRewrite(input: CreateDNSRewriteInput!): CreateDNSRewritePayload!
-  deleteDnsRewrite(id: ID!): DeleteDNSRewritePayload!
-  updateDnsRewrite(id: ID!, input: UpdateDNSRewriteInput!): UpdateDNSRewritePayload!
-  toggleDnsRewrite(id: ID!, enabled: Boolean!): ToggleDNSRewritePayload!
-  rankDnsRewrite(id: ID!, input: RankInput!): RankDNSRewritePayload!
-  deleteDataExport(id: ID!): DeleteDataExportPayload!
-  renameDataExport(id: ID!, name: String!): RenameDataExportPayload!
-  startExportRequestsTask(input: StartExportRequestsTaskInput!): StartExportRequestsTaskPayload!
-  exportTamper(input: ExportTamperInput!): ExportTamperPayload!
-  exportSitemapEntries(input: ExportSitemapEntriesInput!): ExportSitemapEntriesPayload!
-  exportPluginPackageData(input: ExportPluginPackageDataInput!): ExportPluginPackageDataPayload!
-  exportAutomateEntries(input: ExportAutomateEntriesInput!): ExportAutomateEntriesPayload!
-  importData(input: ImportDataInput!): DataImportResult!
-  createEnvironment(input: CreateEnvironmentInput!): CreateEnvironmentPayload!
-  deleteEnvironment(id: ID!): DeleteEnvironmentPayload!
-  selectEnvironment(id: ID): SelectEnvironmentPayload!
-  updateEnvironment(id: ID!, input: UpdateEnvironmentInput!): UpdateEnvironmentPayload!
-  createFilterPreset(input: CreateFilterPresetInput!): CreateFilterPresetPayload!
-  deleteFilterPreset(id: ID!): DeleteFilterPresetPayload!
-  updateFilterPreset(id: ID!, input: UpdateFilterPresetInput!): UpdateFilterPresetPayload!
-  createFinding(requestId: ID!, input: CreateFindingInput!): CreateFindingPayload!
-  deleteFindings(input: DeleteFindingsInput): DeleteFindingsPayload!
-  exportFindings(input: ExportFindingsInput!): ExportFindingsPayload!
-  hideFindings(input: HideFindingsInput): HideFindingsPayload!
-  updateFinding(id: ID!, input: UpdateFindingInput!): UpdateFindingPayload!
-  setGlobalConfigPort(input: Int!): SetConfigPortPayload!
-  setGlobalConfigProject(input: SetConfigProjectInput!): SetConfigProjectPayload!
-  deleteHostedFile(id: ID!): DeleteHostedFilePayload!
-  renameHostedFile(id: ID!, name: String!): RenameHostedFilePayload!
-  uploadHostedFile(input: UploadHostedFileInput!): UploadHostedFilePayload!
-  deleteInterceptEntry(id: ID!): DeleteInterceptEntryPayload!
-  deleteInterceptEntries(filter: HTTPQLInput, scopeId: ID): DeleteInterceptEntriesPayload!
-  dropInterceptMessage(id: ID!): DropInterceptMessagePayload!
-  forwardInterceptMessage(id: ID!, input: ForwardInterceptMessageInput): ForwardInterceptMessagePayload!
-  pauseIntercept: PauseInterceptPayload!
-  resumeIntercept: ResumeInterceptPayload!
-  setInterceptOptions(input: InterceptOptionsInput!): SetInterceptOptionsPayload!
-  setPassthroughOptions(input: SetPassthroughOptionsInput): SetPassthroughOptionsPayload!
-  definePluginPackageData(id: ID!, input: DefinePluginPackageDataInput!): DefinePluginPackageDataPayload!
-  setPluginData(id: ID!, data: JSON!): SetPluginDataPayload!
-  setPluginPackageData(id: ID!, key: String!, data: JSON!): SetPluginPackageDataPayload!
-  deletePluginPackageData(id: ID!, key: String!): DeletePluginPackageDataPayload!
-  togglePlugin(id: ID!, enabled: Boolean!): TogglePluginPayload!
-  uninstallPluginPackage(id: ID!): UninstallPluginPackagePayload!
-  installPluginPackage(input: InstallPluginPackageInput!): InstallPluginPackagePayload!
-  installPluginPackages(input: InstallPluginPackagesInput!): InstallPluginPackagesPayload!
-  uninstallPluginPackages(ids: [ID!]!): UninstallPluginPackagesPayload!
-  setProjectConfigStream(input: ProjectConfigStreamInput!): SetProjectConfigStreamPayload!
-  createProject(input: CreateProjectInput!): CreateProjectPayload!
-  selectProject(id: ID!): SelectProjectPayload!
-  renameProject(id: ID!, name: String!): RenameProjectPayload!
-  persistProject(id: ID!): PersistProjectPayload!
-  deleteProject(id: ID!): DeleteProjectPayload!
-  createReplaySessionCollection(input: CreateReplaySessionCollectionInput!): CreateReplaySessionCollectionPayload!
-  deleteReplaySessionCollection(id: ID!): DeleteReplaySessionCollectionPayload!
-  renameReplaySessionCollection(id: ID!, name: String!): RenameReplaySessionCollectionPayload!
-  rankReplaySessionCollection(id: ID!, input: RankInput!): RankReplaySessionCollectionPayload!
-  createReplaySession(input: CreateReplaySessionInput!): CreateReplaySessionPayload!
-  createReplayPipelineHttpSession(input: CreateReplayPipelineSessionInput!): CreateReplayPipelineHttpSessionPayload!
-  deleteReplaySessions(ids: [ID!]!): DeleteReplaySessionsPayload!
-  renameReplaySession(id: ID!, name: String!): RenameReplaySessionPayload!
-  setActiveReplaySessionEntry(id: ID!, entryId: ID!): SetActiveReplaySessionEntryPayload! @deprecated(reason: "Remove usage, no replacement")
-  setActiveReplayPipelineEntryHttpEntry(id: ID!, httpEntryId: ID!): SetActiveReplayPipelineEntryHttpEntryPayload!
-  moveReplaySession(id: ID!, collectionId: ID!): MoveReplaySessionPayload!
-  rankReplaySession(id: ID!, input: RankInput!): RankReplaySessionPayload!
-  updateReplaySessionSettings(id: ID!, input: ReplaySessionSettingsInput!): UpdateReplaySessionSettingsPayload!
-  updateReplayEntryDraft(id: ID!, input: UpdateReplayEntryDraftInput!): UpdateReplayEntryDraftPayload!
-  updateReplayEntryHttpPipelineDraftHttpEntries(id: ID!, input: UpdateReplayEntryHttpPipelineDraftHttpEntriesInput!): UpdateReplayEntryDraftPayload!
-  clearReplayEntryDraft(id: ID!, kind: ReplaySessionKind!): ClearReplayEntryDraftPayload!
-  startReplayTask(sessionId: ID!): StartReplayTaskPayload!
-  sendReplayTaskMessage(task: ID!, input: SendReplayTaskMessageInput!): SendReplayTaskMessagePayload!
-  sendReplayTaskMessageDraft(task: ID!): SendReplayTaskMessagePayload!
-  stopReplayWsTasks(taskIds: [ID!]!): StopReplayWsTaskPayload!
-  renderRequest(id: ID!, input: RenderRequestInput!): RenderRequestPayload!
-  updateRequestMetadata(id: ID!, input: UpdateRequestMetadataInput!): UpdateRequestMetadataPayload!
-  createRequest(input: CreateRequestInput!): CreateRequestPayload!
-  importCertificate(input: ImportCertificateInput!): ImportCertificatePayload!
-  regenerateCertificate: RegenerateCertificatePayload!
-  createScope(input: CreateScopeInput!): CreateScopePayload!
-  updateScope(id: ID!, input: UpdateScopeInput!): UpdateScopePayload!
-  renameScope(id: ID!, name: String!): RenameScopePayload!
-  deleteScope(id: ID!): DeleteScopePayload!
-  setInstanceSettings(input: SetInstanceSettingsInput!): SetInstanceSettingsPayload!
-  createSitemapEntries(requestId: ID!): CreateSitemapEntriesPayload!
-  deleteSitemapEntries(ids: [ID!]!): DeleteSitemapEntriesPayload!
-  clearSitemapEntries: ClearSitemapEntriesPayload!
-  startDeleteStreamWsMessageTask(input: StartDeleteStreamWsMessageTaskInput!): StartDeleteStreamWsMessageTaskPayload!
-  createTamperRuleCollection(input: CreateTamperRuleCollectionInput!): CreateTamperRuleCollectionPayload!
-  deleteTamperRuleCollection(id: ID!): DeleteTamperRuleCollectionPayload!
-  renameTamperRuleCollection(id: ID!, name: String!): RenameTamperRuleCollectionPayload!
-  createTamperRule(input: CreateTamperRuleInput!): CreateTamperRulePayload!
-  deleteTamperRule(id: ID!): DeleteTamperRulePayload!
-  moveTamperRule(id: ID!, collectionId: ID!): MoveTamperRulePayload!
-  rankTamperRule(id: ID!, input: RankTamperRuleInput!): RankTamperRulePayload!
-  renameTamperRule(id: ID!, name: String!): RenameTamperRulePayload!
-  testTamperRule(input: TestTamperRuleInput!): TestTamperRulePayload!
-  toggleTamperRule(id: ID!, enabled: Boolean!): ToggleTamperRulePayload!
-  updateTamperRule(id: ID!, input: UpdateTamperRuleInput!): UpdateTamperRulePayload!
   cancelTask(id: ID!): CancelTaskPayload!
+  clearOOBInteractions: ClearOOBInteractionsPayload!
+  clearReplayEntryDraft(id: ID!, kind: ReplaySessionKind!): ClearReplayEntryDraftPayload!
+  clearSitemapEntries: ClearSitemapEntriesPayload!
+  createAIModel(input: CreateAIModelInput!): CreateAIModelPayload!
+  createAIProvider(input: CreateAIProviderInput!): CreateAIProviderPayload! @cloud
+  createAssistantSession(input: CreateAssistantSessionInput!): CreateAssistantSessionPayload! @cloud
+  createAutomateSession(input: CreateAutomateSessionInput!): CreateAutomateSessionPayload!
+  createBackup(projectId: ID!): CreateBackupPayload!
+  createDnsRewrite(input: CreateDNSRewriteInput!): CreateDNSRewritePayload!
+  createDnsUpstream(input: CreateDNSUpstreamInput!): CreateDNSUpstreamPayload!
+  createEnvironment(input: CreateEnvironmentInput!): CreateEnvironmentPayload! @cloud
+  createFilterPreset(input: CreateFilterPresetInput!): CreateFilterPresetPayload! @cloud
+  createFinding(requestId: ID!, input: CreateFindingInput!): CreateFindingPayload!
+  createOOBSession: CreateOOBSessionPayload!
+  createProject(input: CreateProjectInput!): CreateProjectPayload! @cloud
+  createReplayPipelineHttpSession(
+    input: CreateReplayPipelineSessionInput!
+  ): CreateReplayPipelineHttpSessionPayload! @cloud
+  createReplaySession(input: CreateReplaySessionInput!): CreateReplaySessionPayload! @cloud
+  createReplaySessionCollection(
+    input: CreateReplaySessionCollectionInput!
+  ): CreateReplaySessionCollectionPayload!
+  createRequest(input: CreateRequestInput!): CreateRequestPayload!
+  createScope(input: CreateScopeInput!): CreateScopePayload!
+  createSitemapEntries(requestId: ID!): CreateSitemapEntriesPayload!
+  createTamperRule(input: CreateTamperRuleInput!): CreateTamperRulePayload!
+  createTamperRuleCollection(
+    input: CreateTamperRuleCollectionInput!
+  ): CreateTamperRuleCollectionPayload!
   createUpstreamPlugin(input: CreateUpstreamPluginInput!): CreateUpstreamPluginPayload!
-  deleteUpstreamPlugin(id: ID!): DeleteUpstreamPluginPayload!
-  rankUpstreamPlugin(id: ID!, input: RankInput!): RankUpstreamPluginPayload!
-  toggleUpstreamPlugin(id: ID!, enabled: Boolean!): ToggleUpstreamPluginPayload!
-  updateUpstreamPlugin(id: ID!, input: UpdateUpstreamPluginInput!): UpdateUpstreamPluginPayload!
   createUpstreamProxyHttp(input: CreateUpstreamProxyHttpInput!): CreateUpstreamProxyHttpPayload!
-  deleteUpstreamProxyHttp(id: ID!): DeleteUpstreamProxyHttpPayload!
-  rankUpstreamProxyHttp(id: ID!, input: RankInput!): RankUpstreamProxyHttpPayload!
-  testUpstreamProxyHttp(input: TestUpstreamProxyHttpInput!): TestUpstreamProxyHttpPayload!
-  toggleUpstreamProxyHttp(id: ID!, enabled: Boolean!): ToggleUpstreamProxyHttpPayload!
-  updateUpstreamProxyHttp(id: ID!, input: UpdateUpstreamProxyHttpInput!): UpdateUpstreamProxyHttpPayload!
   createUpstreamProxySocks(input: CreateUpstreamProxySocksInput!): CreateUpstreamProxySocksPayload!
+  createWorkflow(input: CreateWorkflowInput!): CreateWorkflowPayload! @cloud
+  definePluginPackageData(
+    id: ID!
+    input: DefinePluginPackageDataInput!
+  ): DefinePluginPackageDataPayload!
+  deleteAIModel(id: ID!): DeleteAIModelPayload!
+  deleteAIProvider(id: ID!): DeleteAIProviderPayload!
+  deleteAssistantSession(id: ID!): DeleteAssistantSessionPayload!
+  deleteAutomateEntries(ids: [ID!]!): DeleteAutomateEntriesPayload!
+  deleteAutomateSession(id: ID!): DeleteAutomateSessionPayload!
+  deleteBackup(id: ID!): DeleteBackupPayload!
+  deleteBrowser: DeleteBrowserPayload!
+  deleteClientCertificate(id: ID!): DeleteClientCertificatePayload!
+  deleteDataExport(id: ID!): DeleteDataExportPayload!
+  deleteDnsRewrite(id: ID!): DeleteDNSRewritePayload!
+  deleteDnsUpstream(id: ID!): DeleteDNSUpstreamPayload!
+  deleteEnvironment(id: ID!): DeleteEnvironmentPayload!
+  deleteFilterPreset(id: ID!): DeleteFilterPresetPayload!
+  deleteFindings(input: DeleteFindingsInput): DeleteFindingsPayload!
+  deleteHostedFile(id: ID!): DeleteHostedFilePayload!
+  deleteInterceptEntries(filter: HTTPQLInput, scopeId: ID): DeleteInterceptEntriesPayload!
+  deleteInterceptEntry(id: ID!): DeleteInterceptEntryPayload!
+  deletePluginPackageData(id: ID!, key: String!): DeletePluginPackageDataPayload!
+  deleteProject(id: ID!): DeleteProjectPayload!
+  deleteReplaySessionCollection(id: ID!): DeleteReplaySessionCollectionPayload!
+  deleteReplaySessions(ids: [ID!]!): DeleteReplaySessionsPayload!
+  deleteScope(id: ID!): DeleteScopePayload!
+  deleteSitemapEntries(ids: [ID!]!): DeleteSitemapEntriesPayload!
+  deleteTamperRule(id: ID!): DeleteTamperRulePayload!
+  deleteTamperRuleCollection(id: ID!): DeleteTamperRuleCollectionPayload!
+  deleteUpstreamPlugin(id: ID!): DeleteUpstreamPluginPayload!
+  deleteUpstreamProxyHttp(id: ID!): DeleteUpstreamProxyHttpPayload!
   deleteUpstreamProxySocks(id: ID!): DeleteUpstreamProxySocksPayload!
-  rankUpstreamProxySocks(id: ID!, input: RankInput!): RankUpstreamProxySocksPayload!
-  testUpstreamProxySocks(input: TestUpstreamProxySocksInput!): TestUpstreamProxySocksPayload!
-  toggleUpstreamProxySocks(id: ID!, enabled: Boolean!): ToggleUpstreamProxySocksPayload!
-  updateUpstreamProxySocks(id: ID!, input: UpdateUpstreamProxySocksInput!): UpdateUpstreamProxySocksPayload!
-  updateViewerSettings(input: UpdateViewerSettingsInput!): UpdateViewerSettingsPayload!
-  createWorkflow(input: CreateWorkflowInput!): CreateWorkflowPayload!
   deleteWorkflow(id: ID!): DeleteWorkflowPayload!
+  dropInterceptMessage(id: ID!): DropInterceptMessagePayload!
+  duplicateAutomateSession(id: ID!): DuplicateAutomateSessionPayload!
+  exportAutomateEntries(input: ExportAutomateEntriesInput!): ExportAutomateEntriesPayload! @cloud
+  exportFindings(input: ExportFindingsInput!): ExportFindingsPayload!
+  exportPluginPackageData(input: ExportPluginPackageDataInput!): ExportPluginPackageDataPayload!
+    @cloud
+  exportPortableSettings(input: ExportPortableSettingsInput!): DataExportOnDemand!
+  exportSitemapEntries(input: ExportSitemapEntriesInput!): ExportSitemapEntriesPayload! @cloud
+  exportTamper(input: ExportTamperInput!): ExportTamperPayload! @cloud
+  forwardInterceptMessage(
+    id: ID!
+    input: ForwardInterceptMessageInput
+  ): ForwardInterceptMessagePayload!
   globalizeWorkflow(id: ID!): GlobalizeWorkflowPayload!
+  hideFindings(input: HideFindingsInput): HideFindingsPayload!
+  importCertificate(input: ImportCertificateInput!): ImportCertificatePayload!
+  importClientCertificate(input: ImportClientCertificateInput!): ImportClientCertificatePayload!
+  importData(input: ImportDataInput!): DataImportResult! @cloud
+  installBrowser: InstallBrowserPayload! @cloud
+  installPluginPackage(input: InstallPluginPackageInput!): InstallPluginPackagePayload! @cloud
+  installPluginPackages(input: InstallPluginPackagesInput!): InstallPluginPackagesPayload! @cloud
   localizeWorkflow(id: ID!): LocalizeWorkflowPayload!
+  loginAsGuest: GuestAuthenticationPayload! @cloud
+  logout: LogoutPayload! @cloud
+  moveReplaySession(id: ID!, collectionId: ID!): MoveReplaySessionPayload!
+  moveTamperRule(id: ID!, collectionId: ID!): MoveTamperRulePayload!
+  pauseAutomateTask(id: ID!): PauseAutomateTaskPayload!
+  pauseIntercept: PauseInterceptPayload!
+  persistProject(id: ID!): PersistProjectPayload!
+  rankClientCertificate(id: ID!, input: RankInput!): RankClientCertificatePayload!
+  rankDnsRewrite(id: ID!, input: RankInput!): RankDNSRewritePayload!
+  rankReplaySession(id: ID!, input: RankInput!): RankReplaySessionPayload!
+  rankReplaySessionCollection(id: ID!, input: RankInput!): RankReplaySessionCollectionPayload!
+  rankTamperRule(id: ID!, input: RankTamperRuleInput!): RankTamperRulePayload!
+  rankUpstreamPlugin(id: ID!, input: RankInput!): RankUpstreamPluginPayload!
+  rankUpstreamProxyHttp(id: ID!, input: RankInput!): RankUpstreamProxyHttpPayload!
+  rankUpstreamProxySocks(id: ID!, input: RankInput!): RankUpstreamProxySocksPayload!
+  refreshAuthenticationToken(refreshToken: Token!): RefreshAuthenticationTokenPayload! @cloud
+  regenerateCertificate: RegenerateCertificatePayload!
+  renameAssistantSession(id: ID!, name: String!): RenameAssistantSessionPayload!
+  renameAutomateEntry(id: ID!, name: String!): RenameAutomateEntryPayload!
+  renameAutomateSession(id: ID!, name: String!): RenameAutomateSessionPayload!
+  renameBackup(id: ID!, name: String!): RenameBackupPayload!
+  renameDataExport(id: ID!, name: String!): RenameDataExportPayload!
+  renameHostedFile(id: ID!, name: String!): RenameHostedFilePayload!
+  renameProject(id: ID!, name: String!): RenameProjectPayload!
+  renameReplaySession(id: ID!, name: String!): RenameReplaySessionPayload!
+  renameReplaySessionCollection(id: ID!, name: String!): RenameReplaySessionCollectionPayload!
+  renameScope(id: ID!, name: String!): RenameScopePayload!
+  renameTamperRule(id: ID!, name: String!): RenameTamperRulePayload!
+  renameTamperRuleCollection(id: ID!, name: String!): RenameTamperRuleCollectionPayload!
   renameWorkflow(id: ID!, name: String!): RenameWorkflowPayload!
+  renderRequest(id: ID!, input: RenderRequestInput!): RenderRequestPayload!
+  restoreBackup(input: RestoreBackupInput!): RestoreBackupPayload! @cloud
+  resumeAutomateTask(id: ID!): ResumeAutomateTaskPayload!
+  resumeIntercept: ResumeInterceptPayload!
   runActiveWorkflow(id: ID!, input: RunActiveWorkflowInput!): RunActiveWorkflowPayload!
   runConvertWorkflow(id: ID!, input: Blob!): RunConvertWorkflowPayload!
+  selectEnvironment(id: ID): SelectEnvironmentPayload!
+  selectProject(id: ID!): SelectProjectPayload! @cloud
+  sendAssistantMessage(sessionId: ID!, message: String): SendAssistantMessagePayload! @cloud
+  sendReplayTaskMessage(
+    task: ID!
+    input: SendReplayTaskMessageInput!
+  ): SendReplayTaskMessagePayload!
+  sendReplayTaskMessageDraft(task: ID!): SendReplayTaskMessagePayload!
+  setActiveReplayPipelineEntryHttpEntry(
+    id: ID!
+    httpEntryId: ID!
+  ): SetActiveReplayPipelineEntryHttpEntryPayload!
+  setActiveReplaySessionEntry(id: ID!, entryId: ID!): SetActiveReplaySessionEntryPayload!
+    @deprecated(reason: "Remove usage, no replacement")
+  setGlobalConfigPort(input: Int!): SetConfigPortPayload!
+  setGlobalConfigProject(input: SetConfigProjectInput!): SetConfigProjectPayload!
+  setInstanceSettings(input: SetInstanceSettingsInput!): SetInstanceSettingsPayload!
+  setInterceptOptions(input: InterceptOptionsInput!): SetInterceptOptionsPayload!
+  setPassthroughOptions(input: SetPassthroughOptionsInput): SetPassthroughOptionsPayload!
+  setPluginData(id: ID!, data: JSON!): SetPluginDataPayload!
+  setPluginPackageData(id: ID!, key: String!, data: JSON!): SetPluginPackageDataPayload!
+  setProjectConfigStream(input: ProjectConfigStreamInput!): SetProjectConfigStreamPayload!
+  startAIProviderOAuthFlow(input: StartAIProviderOAuthFlowInput!): StartAIProviderOAuthFlowPayload!
+    @cloud
+  startAuthenticationFlow: StartAuthenticationFlowPayload! @cloud
+  startAutomateTask(automateSessionId: ID!): StartAutomateTaskPayload!
+  startDeleteStreamWsMessageTask(
+    input: StartDeleteStreamWsMessageTaskInput!
+  ): StartDeleteStreamWsMessageTaskPayload!
+  startExportRequestsTask(input: StartExportRequestsTaskInput!): StartExportRequestsTaskPayload!
+    @cloud
+  startProjectCompressTask(projectId: ID!): StartCompressTaskPayload!
+  startReplayTask(sessionId: ID!): StartReplayTaskPayload! @cloud
+  stopReplayWsTasks(taskIds: [ID!]!): StopReplayWsTaskPayload!
+  testAIProvider(input: TestAIProviderInput!): TestAIProviderPayload! @cloud
+  testExtractor(input: TestExtractorInput!): TestExtractorPayload!
+  testTamperRule(input: TestTamperRuleInput!): TestTamperRulePayload!
+  testUpstreamProxyHttp(input: TestUpstreamProxyHttpInput!): TestUpstreamProxyHttpPayload!
+  testUpstreamProxySocks(input: TestUpstreamProxySocksInput!): TestUpstreamProxySocksPayload!
   testWorkflowActive(input: TestWorkflowActiveInput!): TestWorkflowActivePayload!
   testWorkflowConvert(input: TestWorkflowConvertInput!): TestWorkflowConvertPayload!
   testWorkflowPassive(input: TestWorkflowPassiveInput!): TestWorkflowPassivePayload!
+  toggleDnsRewrite(id: ID!, enabled: Boolean!): ToggleDNSRewritePayload!
+  togglePlugin(id: ID!, enabled: Boolean!): TogglePluginPayload!
+  toggleTamperRule(id: ID!, enabled: Boolean!): ToggleTamperRulePayload!
+  toggleUpstreamPlugin(id: ID!, enabled: Boolean!): ToggleUpstreamPluginPayload!
+  toggleUpstreamProxyHttp(id: ID!, enabled: Boolean!): ToggleUpstreamProxyHttpPayload!
+  toggleUpstreamProxySocks(id: ID!, enabled: Boolean!): ToggleUpstreamProxySocksPayload!
   toggleWorkflow(id: ID!, enabled: Boolean!): ToggleWorkflowPayload!
+  track(input: TrackInput!): TrackPayload!
+  uninstallPluginPackage(id: ID!): UninstallPluginPackagePayload!
+  uninstallPluginPackages(ids: [ID!]!): UninstallPluginPackagesPayload!
+  updateAIModel(id: ID!, input: UpdateAIModelInput!): UpdateAIModelPayload!
+  updateAIProvider(id: ID!, input: UpdateAIProviderInput!): UpdateAIProviderPayload! @cloud
+  updateAutomateSession(id: ID!, input: UpdateAutomateSessionInput!): UpdateAutomateSessionPayload!
+    @cloud
+  updateBrowser: UpdateBrowserPayload! @cloud
+  updateClientCertificate(
+    id: ID!
+    input: UpdateClientCertificateInput!
+  ): UpdateClientCertificatePayload!
+  updateDnsRewrite(id: ID!, input: UpdateDNSRewriteInput!): UpdateDNSRewritePayload!
+  updateDnsUpstream(id: ID!, input: UpdateDNSUpstreamInput!): UpdateDNSUpstreamPayload!
+  updateEnvironment(id: ID!, input: UpdateEnvironmentInput!): UpdateEnvironmentPayload! @cloud
+  updateFilterPreset(id: ID!, input: UpdateFilterPresetInput!): UpdateFilterPresetPayload!
+  updateFinding(id: ID!, input: UpdateFindingInput!): UpdateFindingPayload!
+  updatePortableSettings(input: UpdatePortableSettingsInput!): UpdatePortableSettingsPayload!
+  updateReplayEntryDraft(
+    id: ID!
+    input: UpdateReplayEntryDraftInput!
+  ): UpdateReplayEntryDraftPayload!
+  updateReplayEntryHttpPipelineDraftHttpEntries(
+    id: ID!
+    input: UpdateReplayEntryHttpPipelineDraftHttpEntriesInput!
+  ): UpdateReplayEntryDraftPayload!
+  updateReplaySessionSettings(
+    id: ID!
+    input: ReplaySessionSettingsInput!
+  ): UpdateReplaySessionSettingsPayload!
+  updateRequestMetadata(id: ID!, input: UpdateRequestMetadataInput!): UpdateRequestMetadataPayload!
+  updateScope(id: ID!, input: UpdateScopeInput!): UpdateScopePayload!
+  updateStream(id: ID!, input: UpdateStreamInput!): UpdateStreamPayload!
+  updateStreamWsMessage(id: ID!, input: UpdateStreamWsMessageInput!): UpdateStreamWsMessagePayload!
+  updateTamperRule(id: ID!, input: UpdateTamperRuleInput!): UpdateTamperRulePayload!
+  updateUpstreamPlugin(id: ID!, input: UpdateUpstreamPluginInput!): UpdateUpstreamPluginPayload!
+  updateUpstreamProxyHttp(
+    id: ID!
+    input: UpdateUpstreamProxyHttpInput!
+  ): UpdateUpstreamProxyHttpPayload!
+  updateUpstreamProxySocks(
+    id: ID!
+    input: UpdateUpstreamProxySocksInput!
+  ): UpdateUpstreamProxySocksPayload!
+  updateViewerSettings(input: UpdateViewerSettingsInput!): UpdateViewerSettingsPayload!
   updateWorkflow(id: ID!, input: UpdateWorkflowInput!): UpdateWorkflowPayload!
+  uploadHostedFile(input: UploadHostedFileInput!): UploadHostedFilePayload!
 }
 
 type NameTakenUserError implements UserError {
-  name: String!
   code: String!
+  name: String!
 }
 
 type NetworkState {
@@ -2473,8 +2962,85 @@ type NewerVersionUserError implements UserError {
   version: Int!
 }
 
+type OOBInteraction {
+  fullId: String!
+  id: ID!
+  metadata: OOBInteractionMetadata
+  protocol: OobInteractionProtocol!
+  rawRequest: String!
+  rawResponse: String
+  remoteAddress: String!
+  timestamp: Timestamp!
+}
+
+type OOBInteractionConnection {
+  count: Count!
+  """
+  A list of edges.
+  """
+  edges: [OOBInteractionEdge!]!
+  """
+  A list of nodes.
+  """
+  nodes: [OOBInteraction!]!
+  """
+  Information to aid in pagination.
+  """
+  pageInfo: PageInfo!
+  snapshot: Snapshot!
+}
+
+"""
+An edge in a connection.
+"""
+type OOBInteractionEdge {
+  """
+  A cursor for use in pagination
+  """
+  cursor: String!
+  """
+  The item at the end of the edge
+  """
+  node: OOBInteraction!
+}
+
+union OOBInteractionMetadata = OOBInteractionMetadataDns | OOBInteractionMetadataSmtp
+
+type OOBInteractionMetadataDns {
+  queryType: String!
+}
+
+type OOBInteractionMetadataSmtp {
+  from: String!
+}
+
+type OOBSession {
+  createdAt: Timestamp!
+  hostname: String!
+}
+
+type OOBUserError implements UserError {
+  code: String!
+  reason: OobErrorReason!
+}
+
 type OnboardingState {
   analytic: Boolean!
+}
+
+enum OobErrorReason {
+  SERVER_UNAVAILABLE
+}
+
+enum OobInteractionProtocol {
+  DNS
+  FTP
+  HTTP
+  HTTPS
+  LDAP
+  RESPONDER
+  SMB
+  SMTP
 }
 
 enum OpenAIProviderAPI {
@@ -2500,17 +3066,32 @@ type OtherUserError implements UserError {
   code: String!
 }
 
+"""
+Information about pagination in a connection
+"""
 type PageInfo {
-  hasPreviousPage: Boolean!
-  hasNextPage: Boolean!
-  startCursor: String
+  """
+  When paginating forwards, the cursor to continue.
+  """
   endCursor: String
+  """
+  When paginating forwards, are there more items?
+  """
+  hasNextPage: Boolean!
+  """
+  When paginating backwards, are there more items?
+  """
+  hasPreviousPage: Boolean!
+  """
+  When paginating backwards, the cursor to continue.
+  """
+  startCursor: String
 }
 
 type PassthroughOptions {
   captureList: [String!]!
-  passthroughList: [String!]!
   outOfScope: Boolean!
+  passthroughList: [String!]!
 }
 
 union PauseAutomateTaskError = UnknownIdUserError | OtherUserError
@@ -2531,22 +3112,25 @@ enum PermissionDeniedErrorReason {
 }
 
 type PermissionDeniedUserError implements UserError {
-  reason: PermissionDeniedErrorReason!
   code: String!
+  reason: PermissionDeniedErrorReason!
 }
 
 type PersistProjectPayload {
-  project: Project
   error: PersistProjectPayloadError
+  project: Project
 }
 
 union PersistProjectPayloadError = PermissionDeniedUserError | UnknownIdUserError | OtherUserError
 
-union PipelineStrategy = PipelineStrategySequential | PipelineStrategyLastByteSynchronization | PipelineStrategySinglePacketAttack
+union PipelineStrategy =
+  | PipelineStrategySequential
+  | PipelineStrategyLastByteSynchronization
+  | PipelineStrategySinglePacketAttack
 
 input PipelineStrategyInput @oneOf {
-  sequential: PipelineStrategySequentialInput
   lastByteSynchronization: PipelineStrategyLastByteSynchronizationInput
+  sequential: PipelineStrategySequentialInput
   singlePacketAttack: PipelineStrategySinglePacketAttackInput
 }
 
@@ -2567,58 +3151,58 @@ input PipelineStrategySequentialInput {
 }
 
 type PipelineStrategySinglePacketAttack {
-  failureBehavior: FailureBehavior!
   convertToHttp2: Boolean!
+  failureBehavior: FailureBehavior!
 }
 
 input PipelineStrategySinglePacketAttackInput {
-  failureBehavior: FailureBehavior!
   convertToHttp2: Boolean!
+  failureBehavior: FailureBehavior!
 }
 
 interface Plugin {
+  enabled: Boolean!
   id: ID!
   manifestId: ID!
   name: String
-  enabled: Boolean!
   package: PluginPackage!
 }
 
 type PluginAuthor {
-  name: String
   email: String
+  name: String
   url: String
 }
 
 type PluginBackend implements Plugin {
+  enabled: Boolean!
   id: ID!
   manifestId: ID!
   name: String
-  runtime: PluginRuntime!
   package: PluginPackage!
-  enabled: Boolean!
+  runtime: PluginRuntime!
   state: PluginState!
 }
 
 enum PluginErrorReason {
-  INVALID_MANIFEST
-  INVALID_PACKAGE
-  INVALID_OPERATION
-  MISSING_FILE
   ALREADY_INSTALLED
+  INVALID_MANIFEST
+  INVALID_OPERATION
+  INVALID_PACKAGE
+  MISSING_FILE
 }
 
 type PluginFrontend implements Plugin {
+  assets: String
+  backend: PluginBackend
+  data: JSON
+  enabled: Boolean!
+  entrypoint: String
   id: ID!
   manifestId: ID!
   name: String
-  entrypoint: String
-  style: String
-  assets: String
   package: PluginPackage!
-  data: JSON
-  enabled: Boolean!
-  backend: PluginBackend
+  style: String
 }
 
 type PluginLinks {
@@ -2626,23 +3210,23 @@ type PluginLinks {
 }
 
 type PluginPackage {
+  author: PluginAuthor
+  description: String
   id: ID!
+  installedAt: DateTime!
+  links: PluginLinks
   manifestId: ID!
   name: String
-  description: String
-  author: PluginAuthor
-  links: PluginLinks
-  version: String!
-  installedAt: DateTime!
   origin: PluginPackageOrigin!
   plugins: [Plugin!]!
+  version: String!
 }
 
 type PluginPackageData {
-  key: String!
-  value: JSON
   flags: PluginPackageDataFlags!
+  key: String!
   package: PluginPackage!
+  value: JSON
 }
 
 input PluginPackageDataFilter @oneOf {
@@ -2662,15 +3246,15 @@ type PluginPackageDataSummary {
 }
 
 enum PluginPackageOrigin {
+  FILE
   STORE
   URL
-  FILE
 }
 
 input PluginPackageSource @oneOf {
   file: Upload
-  url: Url
   manifestId: ID
+  url: Url
 }
 
 enum PluginRuntime {
@@ -2678,8 +3262,8 @@ enum PluginRuntime {
 }
 
 type PluginState {
-  running: Boolean!
   error: String
+  running: Boolean!
 }
 
 type PluginUserError implements UserError {
@@ -2688,28 +3272,98 @@ type PluginUserError implements UserError {
 }
 
 type PluginWorkflow implements Plugin {
+  enabled: Boolean!
   id: ID!
   manifestId: ID!
   name: String
   package: PluginPackage!
-  enabled: Boolean!
   workflow: Workflow
 }
 
 scalar Port
 
+type PortableSettingRef {
+  identifier: String!
+  subset: PortableSettingsSubset!
+}
+
+input PortableSettingRefInput {
+  identifier: String!
+  subset: PortableSettingsSubset!
+}
+
+type PortableSettings {
+  data: JSON!
+}
+
+type PortableSettingsChangedPayload {
+  settings: PortableSettings!
+}
+
+enum PortableSettingsImportMode {
+  ACCEPT_KEYS
+  OVERWRITE_ALL
+  SKIP_COLLISIONS
+}
+
+union PortableSettingsIssue = UnknownPortableSettings | DuplicatePortableSettings
+
+type PortableSettingsPreview {
+  collisions: [PortableSettingsPreviewCollision!]!
+  deletes: [PortableSettingsPreviewEntry!]!
+  issues: [PortableSettingsIssue!]!
+  new: [PortableSettingsPreviewEntry!]!
+  revision: PortableSettingsRevision!
+}
+
+type PortableSettingsPreviewCollision {
+  after: JSON!
+  before: JSON!
+  setting: PortableSettingRef!
+}
+
+type PortableSettingsPreviewEntry {
+  setting: PortableSettingRef!
+  value: JSON!
+}
+
+type PortableSettingsRevision {
+  acknowledgement: String!
+  storage: String!
+}
+
+input PortableSettingsRevisionInput {
+  acknowledgement: String!
+  storage: String!
+}
+
+enum PortableSettingsSubset {
+  SHORTCUTS
+  SIDEBAR
+}
+
+type PortableSettingsSummary {
+  imported: Int!
+  overwritten: Int!
+  skipped: Int!
+}
+
 type Project {
-  name: String!
-  version: String!
-  temporary: Boolean!
-  updatedAt: DateTime!
+  backups: [Backup!]!
+  compressionState: CompressionState!
   createdAt: DateTime!
   id: ID!
+  name: String!
   path: String!
-  status: ProjectStatus!
+  """
+  Defines if the project would be read-only if selected by the caller
+  """
+  readOnly: Boolean! @cloud
   size: Int!
-  readOnly: Boolean!
-  backups: [Backup!]!
+  status: ProjectStatus!
+  temporary: Boolean!
+  updatedAt: DateTime!
+  version: String!
 }
 
 type ProjectConfig {
@@ -2725,28 +3379,30 @@ input ProjectConfigStreamInput {
 }
 
 enum ProjectErrorReason {
-  EXPORTING
+  COMPRESSING
   DELETING
-  NOT_READY
-  TOO_RECENT
+  EXPORTING
   INVALID_VERSION
+  NOT_READY
+  POOL_BUSY
+  TOO_RECENT
 }
 
 enum ProjectSelectOnStart {
   LAST_USED
-  SELECTED
   NOTHING
+  SELECTED
 }
 
 enum ProjectStatus {
+  ERROR
   READY
   RESTORING
-  ERROR
 }
 
 type ProjectUserError implements UserError {
-  reason: ProjectErrorReason!
   code: String!
+  reason: ProjectErrorReason!
 }
 
 union Query = HTTPQL | StreamQL
@@ -2757,110 +3413,207 @@ input QueryInput @oneOf {
 }
 
 type QueryRoot {
-  aiProviders: [AIProvider!]!
   aiAwsProfiles: [AIAwsProfile!]!
   aiProviderModels: [AIProviderModels!]!
   aiProviderModelsById(providerId: ID!): AIProviderModels
+  aiProviders: [AIProvider!]!
+  assistantModels: [AssistantModel!]! @cloud
   assistantSession(id: ID!): AssistantSession
   assistantSessions: [AssistantSession!]!
-  assistantModels: [AssistantModel!]!
   authenticationState: AuthenticationState!
   automateEntry(id: ID!): AutomateEntry
   automateSession(id: ID!): AutomateSession
   automateSessions(after: String, before: String, first: Int, last: Int): AutomateSessionConnection!
   automateTasks(after: String, before: String, first: Int, last: Int): AutomateTaskConnection!
-  backups: [Backup!]!
   backup(id: ID!): Backup
   backupTasks: [BackupTask!]!
-  restoreBackupTasks: [RestoreBackupTask!]!
+  backups: [Backup!]!
   browser: Browser
-  dnsUpstreams: [DNSUpstream!]!
-  dnsRewrites: [DNSRewrite!]!
-  dataExports: [DataExport!]!
+  clientCertificate(id: ID!): ClientCertificate!
+  clientCertificates: [ClientCertificate!]!
+  currentProject: CurrentProject
   dataExport(id: ID!): DataExport
+  dataExports: [DataExport!]!
+  dnsRewrites: [DNSRewrite!]!
+  dnsUpstreams: [DNSUpstream!]!
+  environment(id: ID!): Environment
   environmentContext: EnvironmentContext!
   environments: [Environment!]!
-  environment(id: ID!): Environment
-  filterPresets: [FilterPreset!]!
   filterPreset(id: ID!): FilterPreset
+  filterPresets: [FilterPreset!]!
   finding(id: ID!): Finding
-  findings(after: String, before: String, first: Int, last: Int, filter: FilterClauseFindingInput, order: FindingOrderInput): FindingConnection!
-  findingsByOffset(limit: Int, offset: Int, filter: FilterClauseFindingInput, order: FindingOrderInput): FindingConnection!
   findingReporters: [String!]!
+  findings(
+    after: String
+    before: String
+    first: Int
+    last: Int
+    filter: FilterClauseFindingInput
+    order: FindingOrderInput
+  ): FindingConnection!
+  findingsByOffset(
+    limit: Int
+    offset: Int
+    filter: FilterClauseFindingInput
+    order: FindingOrderInput
+  ): FindingConnection!
   globalConfig: GlobalConfig!
   hostedFiles: [HostedFile!]!
+  instanceSettings: InstanceSettings!
+  interceptEntries(
+    after: String
+    before: String
+    first: Int
+    last: Int
+    filter: HTTPQLInput
+    order: InterceptEntryOrderInput
+    scopeId: ID
+  ): InterceptEntryConnection!
+  interceptEntriesByOffset(
+    limit: Int
+    offset: Int
+    filter: HTTPQLInput
+    order: InterceptEntryOrderInput
+    scopeId: ID
+  ): InterceptEntryConnection!
   interceptEntry(id: ID!): InterceptEntry
-  interceptEntryOffset(id: ID!, filter: HTTPQLInput, order: InterceptEntryOrderInput, scopeId: ID): InterceptEntryOffset
-  interceptEntries(after: String, before: String, first: Int, last: Int, filter: HTTPQLInput, order: InterceptEntryOrderInput, scopeId: ID): InterceptEntryConnection!
-  interceptEntriesByOffset(limit: Int, offset: Int, filter: HTTPQLInput, order: InterceptEntryOrderInput, scopeId: ID): InterceptEntryConnection!
-  interceptMessages(after: String, before: String, first: Int, last: Int, kind: InterceptKind!): InterceptMessageConnection!
+  interceptEntryOffset(
+    id: ID!
+    filter: HTTPQLInput
+    order: InterceptEntryOrderInput
+    scopeId: ID
+  ): InterceptEntryOffset
+  interceptMessages(
+    after: String
+    before: String
+    first: Int
+    last: Int
+    kind: InterceptKind!
+  ): InterceptMessageConnection!
   interceptOptions: InterceptOptions!
   interceptStatus: InterceptStatus!
+  oobInteractions(after: String, before: String, first: Int, last: Int): OOBInteractionConnection!
+  oobSession: OOBSession
   passthroughOptions: PassthroughOptions
-  pluginPackages: [PluginPackage!]!
   pluginPackage(id: ID!): PluginPackage
   pluginPackageByManifest(manifestId: ID!): PluginPackage
   pluginPackageData(id: ID!, key: String!): PluginPackageData
-  projects: [Project!]!
-  currentProject: CurrentProject
+  pluginPackages: [PluginPackage!]!
+  projects: [Project!]! @cloud
   replayEntry(id: ID!, sessionKind: ReplaySessionKind!): ReplayEntry
-  replaySessionCollection(id: ID!): ReplaySessionCollection
-  replaySessionCollections(after: String, before: String, first: Int, last: Int): ReplaySessionCollectionConnection!
   replaySession(id: ID!): ReplaySession
+  replaySessionCollection(id: ID!): ReplaySessionCollection
+  replaySessionCollections(
+    after: String
+    before: String
+    first: Int
+    last: Int
+  ): ReplaySessionCollectionConnection!
   replaySessions(after: String, before: String, first: Int, last: Int): ReplaySessionConnection!
   request(id: ID!): Request
-  requestOffset(id: ID!, filter: HTTPQLInput, order: RequestResponseOrderInput, scopeId: ID): RequestOffset
-  requests(after: String, before: String, first: Int, last: Int, filter: HTTPQLInput, order: RequestResponseOrderInput, scopeId: ID): RequestConnection!
-  requestsByOffset(limit: Int, offset: Int, filter: HTTPQLInput, order: RequestResponseOrderInput, scopeId: ID): RequestConnection!
+  requestOffset(
+    id: ID!
+    filter: HTTPQLInput
+    order: RequestResponseOrderInput
+    scopeId: ID
+  ): RequestOffset
+  requests(
+    after: String
+    before: String
+    first: Int
+    last: Int
+    filter: HTTPQLInput
+    order: RequestResponseOrderInput
+    scopeId: ID
+  ): RequestConnection!
+  requestsByOffset(
+    limit: Int
+    offset: Int
+    filter: HTTPQLInput
+    order: RequestResponseOrderInput
+    scopeId: ID
+  ): RequestConnection!
   response(id: ID!): Response
+  restoreBackupTasks: [RestoreBackupTask!]!
   runtime: Runtime!
   scope(id: ID!): Scope
   scopes: [Scope!]!
-  instanceSettings: InstanceSettings!
+  sitemapDescendantEntries(parentId: ID!, depth: SitemapDescendantsDepth!): SitemapEntryConnection!
   sitemapEntry(id: ID!): SitemapEntry
   sitemapRootEntries(scopeId: ID): SitemapEntryConnection!
-  sitemapDescendantEntries(parentId: ID!, depth: SitemapDescendantsDepth!): SitemapEntryConnection!
   store: Store!
+  stream(id: ID!): Stream
   streamWsMessage(id: ID!): StreamWsMessage
   streamWsMessageEdit(id: ID!): StreamWsMessageEdit
-  streamWsMessages(after: String, before: String, first: Int, last: Int, order: StreamWsMessageOrderInput, filter: StreamQLInput, streamId: ID!): StreamWsMessageConnection!
-  streamWsMessagesByOffset(limit: Int, offset: Int, order: StreamWsMessageOrderInput, filter: StreamQLInput, streamId: ID!): StreamWsMessageConnection!
-  stream(id: ID!): Stream
-  streams(after: String, before: String, first: Int, last: Int, filter: StreamQLInput, order: StreamOrderInput, scopeId: ID): StreamConnection!
-  streamsByOffset(limit: Int, offset: Int, filter: StreamQLInput, order: StreamOrderInput, scopeId: ID): StreamConnection!
+  streamWsMessages(
+    after: String
+    before: String
+    first: Int
+    last: Int
+    order: StreamWsMessageOrderInput
+    filter: StreamQLInput
+    streamId: ID!
+  ): StreamWsMessageConnection!
+  streamWsMessagesByOffset(
+    limit: Int
+    offset: Int
+    order: StreamWsMessageOrderInput
+    filter: StreamQLInput
+    streamId: ID!
+  ): StreamWsMessageConnection!
+  streams(
+    after: String
+    before: String
+    first: Int
+    last: Int
+    filter: StreamQLInput
+    order: StreamOrderInput
+    scopeId: ID
+  ): StreamConnection!
+  streamsByOffset(
+    limit: Int
+    offset: Int
+    filter: StreamQLInput
+    order: StreamOrderInput
+    scopeId: ID
+  ): StreamConnection!
+  tamperRule(id: ID!): TamperRule
   tamperRuleCollection(id: ID!): TamperRuleCollection
   tamperRuleCollections: [TamperRuleCollection!]!
-  tamperRule(id: ID!): TamperRule
   tasks: [Task!]!
+  upstreamPlugins: [UpstreamPlugin!]!
   upstreamProxiesHttp: [UpstreamProxyHttp!]!
   upstreamProxiesSocks: [UpstreamProxySocks!]!
-  upstreamPlugins: [UpstreamPlugin!]!
   viewer: User!
+  workflow(id: ID!): Workflow
   workflowNodeDefinitions: [WorkflowNodeDefinition!]!
   workflows: [Workflow!]!
-  workflow(id: ID!): Workflow
 }
 
 type Range {
-  start: Int!
   end: Int!
+  start: Int!
 }
 
 input RangeInput {
-  start: Int!
   end: Int!
+  start: Int!
 }
 
 scalar Rank
+
+type RankClientCertificatePayload {
+  certificate: ClientCertificate!
+}
 
 type RankDNSRewritePayload {
   rewrite: DNSRewrite!
 }
 
 enum RankErrorReason {
-  NOT_ENABLED
-  INVALID_AFTER_BEFORE
   CONCURRENT_UPDATE
+  INVALID_AFTER_BEFORE
+  NOT_ENABLED
 }
 
 input RankInput {
@@ -2874,8 +3627,8 @@ type RankReplaySessionCollectionPayload {
 }
 
 type RankReplaySessionPayload {
-  session: ReplaySession
   error: RankSessionPayloadError
+  session: ReplaySession
 }
 
 union RankSessionCollectionPayloadError = UnknownIdUserError | RankUserError | OtherUserError
@@ -2890,8 +3643,8 @@ input RankTamperRuleInput {
 }
 
 type RankTamperRulePayload {
-  rule: TamperRule
   error: RankTamperRuleError
+  rule: TamperRule
 }
 
 type RankUpstreamPluginPayload {
@@ -2916,17 +3669,21 @@ type ReadOnlyUserError implements UserError {
 }
 
 enum RedirectStrategy {
-  NEVER
-  IN_SCOPE
-  SAME_SITE
   ALWAYS
+  IN_SCOPE
+  NEVER
+  SAME_SITE
 }
 
-union RefreshAuthenticationTokenError = AuthenticationUserError | CloudUserError | InternalUserError | OtherUserError
+union RefreshAuthenticationTokenError =
+  | AuthenticationUserError
+  | CloudUserError
+  | InternalUserError
+  | OtherUserError
 
 type RefreshAuthenticationTokenPayload {
-  token: AuthenticationToken
   error: RefreshAuthenticationTokenError
+  token: AuthenticationToken
 }
 
 type RegenerateCertificatePayload {
@@ -2934,15 +3691,15 @@ type RegenerateCertificatePayload {
 }
 
 type Release {
-  version: String!
   links: [ReleaseLink!]!
   releasedAt: DateTime!
+  version: String!
 }
 
 type ReleaseLink {
   display: String!
-  platform: String!
   link: String!
+  platform: String!
 }
 
 type RenameAssistantSessionPayload {
@@ -2970,8 +3727,8 @@ type RenameHostedFilePayload {
 }
 
 type RenameProjectPayload {
-  project: Project
   error: RenameProjectPayloadError
+  project: Project
 }
 
 union RenameProjectPayloadError = NameTakenUserError | UnknownIdUserError | OtherUserError
@@ -2999,20 +3756,20 @@ type RenameTamperRulePayload {
 union RenameWorkflowError = UnknownIdUserError | ReadOnlyUserError | OtherUserError
 
 type RenameWorkflowPayload {
-  workflow: Workflow
   error: RenameWorkflowError
+  workflow: Workflow
 }
 
 enum RenderFailedErrorReason {
-  NO_BROWSER
-  TIMEOUT
-  NO_DATA
   INTERNAL
+  NO_BROWSER
+  NO_DATA
+  TIMEOUT
 }
 
 type RenderFailedUserError implements UserError {
-  reason: RenderFailedErrorReason!
   code: String!
+  reason: RenderFailedErrorReason!
 }
 
 union RenderRequestError = RenderFailedUserError | OtherUserError
@@ -3023,59 +3780,77 @@ input RenderRequestInput {
 }
 
 type RenderRequestPayload {
-  render: Image
   error: RenderRequestError
+  render: Image
 }
 
 interface ReplayEntry {
-  id: ID!
-  error: String
   createdAt: Timestamp!
+  error: String
+  id: ID!
   session: ReplaySession!
 }
 
 type ReplayEntryConnection {
-  pageInfo: PageInfo!
-  edges: [ReplayEntryEdge!]!
-  nodes: [ReplayEntry!]!
-  snapshot: Snapshot!
   count: Count!
+  """
+  A list of edges.
+  """
+  edges: [ReplayEntryEdge!]!
+  """
+  A list of nodes.
+  """
+  nodes: [ReplayEntry!]!
+  """
+  Information to aid in pagination.
+  """
+  pageInfo: PageInfo!
+  snapshot: Snapshot!
 }
 
+"""
+An edge in a connection.
+"""
 type ReplayEntryEdge {
-  node: ReplayEntry!
+  """
+  A cursor for use in pagination
+  """
   cursor: String!
+  """
+  The item at the end of the edge
+  """
+  node: ReplayEntry!
 }
 
 type ReplayEntryHttp implements ReplayEntry {
-  id: ID!
   connection: ConnectionInfo!
-  raw: Blob!
-  settings: ReplayEntryHttpSettings!
-  error: String
   createdAt: Timestamp!
-  session: ReplaySession!
   draft: ReplayEntryHttpDraft
+  error: String
+  id: ID!
+  raw: Blob!
   request: Request
+  session: ReplaySession!
+  settings: ReplayEntryHttpSettings!
 }
 
 type ReplayEntryHttpDraft {
-  raw: Blob!
   connection: ConnectionInfo!
-  settings: ReplayEntryHttpSettings!
   editorState: Blob!
+  raw: Blob!
+  settings: ReplayEntryHttpSettings!
 }
 
 type ReplayEntryHttpPipeline implements ReplayEntry {
-  id: ID!
-  settings: ReplayEntryHttpPipelineSettings!
-  error: String
-  rank: Rank!
-  createdAt: Timestamp!
-  session: ReplaySession!
-  draft: ReplayEntryHttpPipelineDraft
   activeHttpEntry: ReplayEntryHttp
+  createdAt: Timestamp!
+  draft: ReplayEntryHttpPipelineDraft
+  error: String
   httpEntries: [ReplayEntryHttp!]!
+  id: ID!
+  rank: Rank!
+  session: ReplaySession!
+  settings: ReplayEntryHttpPipelineSettings!
 }
 
 type ReplayEntryHttpPipelineDraft {
@@ -3084,8 +3859,8 @@ type ReplayEntryHttpPipelineDraft {
 
 enum ReplayEntryHttpPipelineDraftHttpEntryOperationKind {
   ADD
-  REMOVE
   RANK
+  REMOVE
 }
 
 type ReplayEntryHttpPipelineSettings {
@@ -3114,21 +3889,21 @@ input ReplayEntryOrderInput {
 }
 
 type ReplayEntryWs implements ReplayEntry {
-  id: ID!
-  error: String
   createdAt: Timestamp!
-  session: ReplaySession!
-  http: ReplayEntryHttp!
-  messages: [StreamWsMessage!]!
   draft: ReplayEntryWsDraft
+  error: String
+  http: ReplayEntryHttp!
+  id: ID!
+  messages: [StreamWsMessage!]!
+  session: ReplaySession!
   stream: Stream
 }
 
 type ReplayEntryWsDraft {
-  raw: Blob!
   direction: StreamMessageDirection!
-  format: StreamWsMessageFormat!
   editorState: Blob!
+  format: StreamWsMessageFormat!
+  raw: Blob!
 }
 
 input ReplayEntryWsSettingsInput {
@@ -3171,14 +3946,19 @@ input ReplayPreprocessorInput {
   options: ReplayPreprocessorOptionsInput!
 }
 
-union ReplayPreprocessorOptions = ReplayPrefixPreprocessor | ReplaySuffixPreprocessor | ReplayUrlEncodePreprocessor | ReplayWorkflowPreprocessor | ReplayEnvironmentPreprocessor
+union ReplayPreprocessorOptions =
+  | ReplayPrefixPreprocessor
+  | ReplaySuffixPreprocessor
+  | ReplayUrlEncodePreprocessor
+  | ReplayWorkflowPreprocessor
+  | ReplayEnvironmentPreprocessor
 
 input ReplayPreprocessorOptionsInput @oneOf {
+  environment: ReplayEnvironmentPreprocessorInput
   prefix: ReplayPrefixPreprocessorInput
   suffix: ReplaySuffixPreprocessorInput
   urlEncode: ReplayUrlEncodePreprocessorInput
   workflow: ReplayWorkflowPreprocessorInput
-  environment: ReplayEnvironmentPreprocessorInput
 }
 
 interface ReplaySession {
@@ -3195,73 +3975,121 @@ type ReplaySessionCollection {
 }
 
 type ReplaySessionCollectionConnection {
-  pageInfo: PageInfo!
-  edges: [ReplaySessionCollectionEdge!]!
-  nodes: [ReplaySessionCollection!]!
-  snapshot: Snapshot!
   count: Count!
+  """
+  A list of edges.
+  """
+  edges: [ReplaySessionCollectionEdge!]!
+  """
+  A list of nodes.
+  """
+  nodes: [ReplaySessionCollection!]!
+  """
+  Information to aid in pagination.
+  """
+  pageInfo: PageInfo!
+  snapshot: Snapshot!
 }
 
+"""
+An edge in a connection.
+"""
 type ReplaySessionCollectionEdge {
-  node: ReplaySessionCollection!
+  """
+  A cursor for use in pagination
+  """
   cursor: String!
+  """
+  The item at the end of the edge
+  """
+  node: ReplaySessionCollection!
 }
 
 type ReplaySessionConnection {
-  pageInfo: PageInfo!
-  edges: [ReplaySessionEdge!]!
-  nodes: [ReplaySession!]!
-  snapshot: Snapshot!
   count: Count!
+  """
+  A list of edges.
+  """
+  edges: [ReplaySessionEdge!]!
+  """
+  A list of nodes.
+  """
+  nodes: [ReplaySession!]!
+  """
+  Information to aid in pagination.
+  """
+  pageInfo: PageInfo!
+  snapshot: Snapshot!
 }
 
+"""
+An edge in a connection.
+"""
 type ReplaySessionEdge {
-  node: ReplaySession!
+  """
+  A cursor for use in pagination
+  """
   cursor: String!
+  """
+  The item at the end of the edge
+  """
+  node: ReplaySession!
 }
 
 type ReplaySessionHttp implements ReplaySession {
+  activeEntry: ReplayEntry
+  collection: ReplaySessionCollection!
+  entries(
+    after: String
+    before: String
+    first: Int
+    last: Int
+    order: ReplayEntryOrderInput
+  ): ReplayEntryConnection!
   id: ID!
   name: String!
   rank: Rank!
   settings: ReplaySessionHttpSettings
-  activeEntry: ReplayEntry
-  entries(after: String, before: String, first: Int, last: Int, order: ReplayEntryOrderInput): ReplayEntryConnection!
-  collection: ReplaySessionCollection!
 }
 
 type ReplaySessionHttpPipeline implements ReplaySession {
+  activeEntry: ReplayEntry
+  collection: ReplaySessionCollection!
+  entries(
+    after: String
+    before: String
+    first: Int
+    last: Int
+    order: ReplayEntryOrderInput
+  ): ReplayEntryConnection!
   id: ID!
   name: String!
   rank: Rank!
   settings: ReplaySessionHttpPipelineSettings
-  activeEntry: ReplayEntry
-  entries(after: String, before: String, first: Int, last: Int, order: ReplayEntryOrderInput): ReplayEntryConnection!
-  collection: ReplaySessionCollection!
 }
 
 type ReplaySessionHttpPipelineSettings {
   strategy: PipelineStrategy!
-  updateContentLength: Boolean!
   stripHttp2ConnectionHeaders: Boolean!
+  updateContentLength: Boolean!
 }
 
 input ReplaySessionHttpPipelineSettingsInput {
   strategy: PipelineStrategyInput!
-  updateContentLength: Boolean
   stripHttp2ConnectionHeaders: Boolean! = true
+  updateContentLength: Boolean
 }
 
 type ReplaySessionHttpSettings {
-  updateContentLength: Boolean!
   connectionClose: Boolean!
   stripHttp2ConnectionHeaders: Boolean!
+  updateContentLength: Boolean!
 }
 
 input ReplaySessionHttpSettingsInput {
-  updateContentLength: Boolean!
   connectionClose: Boolean!
   stripHttp2ConnectionHeaders: Boolean! = true
+  updateContentLength: Boolean!
 }
 
 enum ReplaySessionKind {
@@ -3276,12 +4104,18 @@ input ReplaySessionSettingsInput @oneOf {
 }
 
 type ReplaySessionWs implements ReplaySession {
+  activeEntry: ReplayEntry
+  collection: ReplaySessionCollection!
+  entries(
+    after: String
+    before: String
+    first: Int
+    last: Int
+    order: ReplayEntryOrderInput
+  ): ReplayEntryConnection!
   id: ID!
   name: String!
   rank: Rank!
-  activeEntry: ReplayEntry
-  entries(after: String, before: String, first: Int, last: Int, order: ReplayEntryOrderInput): ReplayEntryConnection!
-  collection: ReplaySessionCollection!
 }
 
 type ReplaySuffixPreprocessor {
@@ -3293,20 +4127,20 @@ input ReplaySuffixPreprocessorInput {
 }
 
 type ReplayTask implements Task {
-  id: ID!
   createdAt: DateTime!
-  sessionKind: ReplaySessionKind!
+  id: ID!
   replayEntry: ReplayEntry!
+  sessionKind: ReplaySessionKind!
 }
 
 type ReplayUrlEncodePreprocessor {
-  nonAscii: Boolean!
   charset: String
+  nonAscii: Boolean!
 }
 
 input ReplayUrlEncodePreprocessorInput {
-  nonAscii: Boolean!
   charset: String
+  nonAscii: Boolean!
 }
 
 type ReplayWorkflowPreprocessor {
@@ -3318,44 +4152,62 @@ input ReplayWorkflowPreprocessorInput {
 }
 
 type Request {
-  id: ID!
+  alteration: Alteration!
+  browser: BrowserRequest!
+  createdAt: Timestamp!
+  edited: Boolean!
+  edits: [Request!]!
+  fileExtension: String
   host: String!
+  id: ID!
+  isTls: Boolean!
+  length: Int!
+  metadata: RequestMetadata!
   method: String!
   path: String!
-  query: String!
-  length: Int!
   port: Port!
-  isTls: Boolean!
-  sni: String
-  fileExtension: String
-  source: Source!
-  alteration: Alteration!
-  edited: Boolean!
-  createdAt: Timestamp!
+  query: String!
   raw: Blob!
   response: Response
-  edits: [Request!]!
+  sni: String
+  source: Source!
   stream: Stream
-  metadata: RequestMetadata!
-  browser: BrowserRequest!
 }
 
 type RequestConnection {
-  pageInfo: PageInfo!
-  edges: [RequestEdge!]!
-  nodes: [Request!]!
-  snapshot: Snapshot!
   count: Count!
+  """
+  A list of edges.
+  """
+  edges: [RequestEdge!]!
+  """
+  A list of nodes.
+  """
+  nodes: [Request!]!
+  """
+  Information to aid in pagination.
+  """
+  pageInfo: PageInfo!
+  snapshot: Snapshot!
 }
 
+"""
+An edge in a connection.
+"""
 type RequestEdge {
-  node: Request!
+  """
+  A cursor for use in pagination
+  """
   cursor: String!
+  """
+  The item at the end of the edge
+  """
+  node: Request!
 }
 
 type RequestMetadata {
-  id: ID!
   color: String
+  id: ID!
 }
 
 type RequestOffset {
@@ -3376,10 +4228,10 @@ enum RequestResponseOrderBy {
   METHOD
   PATH
   QUERY
-  SOURCE
-  RESP_STATUS_CODE
-  RESP_ROUNDTRIP_TIME
   RESP_LENGTH
+  RESP_ROUNDTRIP_TIME
+  RESP_STATUS_CODE
+  SOURCE
 }
 
 input RequestResponseOrderInput {
@@ -3393,16 +4245,22 @@ input RequestSourceInput @oneOf {
 }
 
 type Response {
-  id: ID!
-  statusCode: Int!
-  length: Int!
-  roundtripTime: Int!
   alteration: Alteration!
-  edited: Boolean!
+  bodyFile: ResponseBodyFile
   createdAt: Timestamp!
-  raw: Blob!
-  edits: [Response!]!
   downloadUri: Uri!
+  edited: Boolean!
+  edits: [Response!]!
+  id: ID!
+  length: Int!
+  raw: Blob!
+  roundtripTime: Int!
+  statusCode: Int!
+}
+
+type ResponseBodyFile {
+  downloadUri: Uri!
+  extension: String!
 }
 
 input ResponseRawInput {
@@ -3417,13 +4275,13 @@ input RestoreBackupInput {
 }
 
 type RestoreBackupPayload {
-  task: RestoreBackupTask
   error: RestoreBackupError
+  task: RestoreBackupTask
 }
 
 type RestoreBackupTask {
-  id: ID!
   backup: Backup
+  id: ID!
   project: Project!
 }
 
@@ -3447,38 +4305,47 @@ input RunActiveWorkflowInput {
 }
 
 type RunActiveWorkflowPayload {
-  task: WorkflowTask
   error: RunActiveWorkflowError
+  task: WorkflowTask
 }
 
 union RunConvertWorkflowError = WorkflowUserError | PermissionDeniedUserError | OtherUserError
 
 type RunConvertWorkflowPayload {
-  output: Blob
   error: RunConvertWorkflowError
+  output: Blob
 }
 
 type Runtime {
-  version: String!
-  platform: String!
-  availableUpdate: Release
-  logs: Uri!
+  availableUpdate: Release @cloud
   certificate: Certificate!
   cloudStatus: CloudStatus!
-  workspace: Workspace
+  logs: Uri!
+  platform: String!
+  version: String!
+  workspace: Workspace @cloud
 }
 
 type Scope {
-  id: ID!
-  name: String!
   allowlist: [String!]!
   denylist: [String!]!
+  id: ID!
   indexed: Boolean!
+  name: String!
 }
 
+"""
+An edge in a connection.
+"""
 type ScopeEdge {
-  node: Scope!
+  """
+  A cursor for use in pagination
+  """
   cursor: String!
+  """
+  The item at the end of the edge
+  """
+  node: Scope!
 }
 
 type ScriptUser {
@@ -3503,28 +4370,36 @@ type SelectedProjectPayload {
   currentProject: CurrentProject
 }
 
-union SendAssistantMessageError = PermissionDeniedUserError | TaskInProgressUserError | CloudUserError | OtherUserError
+union SendAssistantMessageError =
+  | PermissionDeniedUserError
+  | TaskInProgressUserError
+  | CloudUserError
+  | OtherUserError
 
 type SendAssistantMessagePayload {
-  task: AssistantMessageTask
   error: SendAssistantMessageError
+  task: AssistantMessageTask
 }
 
 input SendReplayStreamWsMessage {
-  direction: StreamMessageDirection!
   data: Blob!
+  direction: StreamMessageDirection!
   format: StreamWsMessageFormat!
 }
 
-union SendReplayTaskMessageError = UnknownIdUserError | PermissionDeniedUserError | CloudUserError | OtherUserError
+union SendReplayTaskMessageError =
+  | UnknownIdUserError
+  | PermissionDeniedUserError
+  | CloudUserError
+  | OtherUserError
 
 input SendReplayTaskMessageInput @oneOf {
   ws: SendReplayStreamWsMessage
 }
 
 type SendReplayTaskMessagePayload {
-  message: StreamMessage
   error: SendReplayTaskMessageError
+  message: StreamMessage
 }
 
 scalar Sensitive
@@ -3552,8 +4427,8 @@ type SetConfigProjectPayload {
 
 input SetInstanceSettingsInput @oneOf {
   analytics: SettingsAnalyticInput
-  onboarding: SettingsOnboardingInput
   network: SettingsNetworkInput
+  onboarding: SettingsOnboardingInput
 }
 
 type SetInstanceSettingsPayload {
@@ -3566,8 +4441,8 @@ type SetInterceptOptionsPayload {
 
 input SetPassthroughOptionsInput {
   captureList: [String!]!
-  passthroughList: [String!]!
   outOfScope: Boolean!
+  passthroughList: [String!]!
 }
 
 type SetPassthroughOptionsPayload {
@@ -3577,15 +4452,15 @@ type SetPassthroughOptionsPayload {
 union SetPluginDataError = UnknownIdUserError | PluginUserError | OtherUserError
 
 type SetPluginDataPayload {
-  plugin: Plugin
   error: SetPluginDataError
+  plugin: Plugin
 }
 
 union SetPluginPackageDataError = UnknownIdUserError | OtherUserError
 
 type SetPluginPackageDataPayload {
-  success: Boolean!
   error: SetPluginPackageDataError
+  success: Boolean!
 }
 
 type SetProjectConfigStreamPayload {
@@ -3610,40 +4485,64 @@ input SettingsOnboardingInput {
 }
 
 enum SitemapDescendantsDepth {
-  DIRECT
   ALL
+  DIRECT
 }
 
 type SitemapEntry {
-  id: ID!
-  label: String!
-  kind: SitemapEntryKind!
-  parentId: ID
-  metadata: SitemapEntryMetadata
   hasDescendants: Boolean!
+  id: ID!
+  kind: SitemapEntryKind!
+  label: String!
+  metadata: SitemapEntryMetadata
+  parentId: ID
   request: Request
-  requests(after: String, before: String, first: Int, last: Int, order: RequestResponseOrderInput): RequestConnection!
+  requests(
+    after: String
+    before: String
+    first: Int
+    last: Int
+    order: RequestResponseOrderInput
+  ): RequestConnection!
 }
 
 type SitemapEntryConnection {
-  pageInfo: PageInfo!
-  edges: [SitemapEntryEdge!]!
-  nodes: [SitemapEntry!]!
-  snapshot: Snapshot!
   count: Count!
+  """
+  A list of edges.
+  """
+  edges: [SitemapEntryEdge!]!
+  """
+  A list of nodes.
+  """
+  nodes: [SitemapEntry!]!
+  """
+  Information to aid in pagination.
+  """
+  pageInfo: PageInfo!
+  snapshot: Snapshot!
 }
 
+"""
+An edge in a connection.
+"""
 type SitemapEntryEdge {
-  node: SitemapEntry!
+  """
+  A cursor for use in pagination
+  """
   cursor: String!
+  """
+  The item at the end of the edge
+  """
+  node: SitemapEntry!
 }
 
 enum SitemapEntryKind {
-  DOMAIN
   DIRECTORY
+  DOMAIN
   REQUEST
-  REQUEST_QUERY
   REQUEST_BODY
+  REQUEST_QUERY
 }
 
 union SitemapEntryMetadata = SitemapEntryMetadataDomain
@@ -3657,12 +4556,12 @@ scalar Snapshot
 
 enum Source {
   AUTOMATE
-  INTERCEPT
-  REPLAY
-  WORKFLOW
-  SAMPLE
-  PLUGIN
   IMPORT
+  INTERCEPT
+  PLUGIN
+  REPLAY
+  SAMPLE
+  WORKFLOW
 }
 
 input StartAIProviderOAuthFlowDraftInput {
@@ -3670,27 +4569,45 @@ input StartAIProviderOAuthFlowDraftInput {
   kind: AIProviderOAuthKind!
 }
 
-union StartAIProviderOAuthFlowError = UnknownIdUserError | AliasTakenUserError | AIUserError | OtherUserError
+union StartAIProviderOAuthFlowError =
+  | UnknownIdUserError
+  | AliasTakenUserError
+  | AIUserError
+  | OtherUserError
 
 input StartAIProviderOAuthFlowInput @oneOf {
   draft: StartAIProviderOAuthFlowDraftInput
   id: ID
 }
 
+"""
+Cancel the task with `cancelTask`, its outcome comes with `finishedTask`.
+"""
 type StartAIProviderOAuthFlowPayload {
-  task: AIProviderOAuthTask
   error: StartAIProviderOAuthFlowError
+  task: AIProviderOAuthTask
 }
 
-union StartAuthenticationFlowError = AuthenticationUserError | CloudUserError | InternalUserError | OtherUserError
+union StartAuthenticationFlowError =
+  | AuthenticationUserError
+  | CloudUserError
+  | InternalUserError
+  | OtherUserError
 
 type StartAuthenticationFlowPayload {
-  request: AuthenticationRequest
   error: StartAuthenticationFlowError
+  request: AuthenticationRequest
 }
 
 type StartAutomateTaskPayload {
   automateTask: AutomateTask
+}
+
+union StartCompressTaskError = TaskInProgressUserError | OtherUserError
+
+type StartCompressTaskPayload {
+  error: StartCompressTaskError
+  task: CompressTask
 }
 
 input StartDeleteStreamWsMessageTaskInput {
@@ -3704,22 +4621,36 @@ type StartDeleteStreamWsMessageTaskPayload {
 input StartExportRequestsTaskInput {
   format: DataExportFormat!
   includeRaw: Boolean!
-  filter: HTTPQLInput
-  scopeId: ID
+  selection: StartExportRequestsTaskSelection!
 }
 
 type StartExportRequestsTaskPayload {
-  task: DataExportTask
   error: StartExportRequestsTaskPayloadError
+  task: DataExportTask
 }
 
 union StartExportRequestsTaskPayloadError = PermissionDeniedUserError | OtherUserError
 
-union StartReplayTaskError = UnknownIdUserError | TaskInProgressUserError | PermissionDeniedUserError | CloudUserError | OtherUserError
+input StartExportRequestsTaskQueryInput {
+  filter: HTTPQLInput
+  scopeId: ID
+}
+
+input StartExportRequestsTaskSelection @oneOf {
+  ids: [ID!]
+  query: StartExportRequestsTaskQueryInput
+}
+
+union StartReplayTaskError =
+  | UnknownIdUserError
+  | TaskInProgressUserError
+  | PermissionDeniedUserError
+  | CloudUserError
+  | OtherUserError
 
 type StartReplayTaskPayload {
-  task: ReplayTask
   error: StartReplayTaskError
+  task: ReplayTask
 }
 
 type StartedBackupTaskPayload {
@@ -3745,42 +4676,42 @@ type StopReplayWsTaskPayload {
 union StopReplayWsTaskPayloadError = UnknownIdUserError | OtherUserError
 
 type Store {
-  pluginPackages: [StorePluginPackage!]!
+  pluginPackages: [StorePluginPackage!]! @cloud
 }
 
 enum StoreErrorReason {
-  PACKAGE_UNKNOWN
-  PACKAGE_TOO_LARGE
   FILE_UNAVAILABLE
-  INVALID_SIGNATURE
   INVALID_PUBLIC_KEY
+  INVALID_SIGNATURE
+  PACKAGE_TOO_LARGE
+  PACKAGE_UNKNOWN
 }
 
 type StorePluginPackage {
-  manifestId: ID!
-  name: String
-  license: String!
-  version: Version!
+  author: StorePluginPackageAuthor
+  changelogUrl: Url
   description: String
   downloads: Int!
-  author: StorePluginPackageAuthor
-  repository: Url!
+  license: String!
+  manifestId: ID!
+  name: String
   official: Boolean!
   quality: StorePluginPackageQuality!
   readmeUrl: Url
-  changelogUrl: Url
+  repository: Url!
+  version: Version!
 }
 
 type StorePluginPackageAuthor {
-  name: String
   email: String
+  name: String
   url: String
 }
 
 enum StorePluginPackageQuality {
   BRONZE
-  SILVER
   GOLD
+  SILVER
 }
 
 type StoreUserError implements UserError {
@@ -3789,23 +4720,33 @@ type StoreUserError implements UserError {
 }
 
 type Stream {
-  id: ID!
-  host: String!
-  port: Port!
-  path: String!
-  isTls: Boolean!
-  direction: StreamDirection!
-  source: Source!
-  protocol: StreamProtocol!
+  color: String
   createdAt: Timestamp!
+  direction: StreamDirection!
+  host: String!
+  id: ID!
+  isTls: Boolean!
+  path: String!
+  port: Port!
+  protocol: StreamProtocol!
+  source: Source!
 }
 
 type StreamConnection {
-  pageInfo: PageInfo!
-  edges: [StreamEdge!]!
-  nodes: [Stream!]!
-  snapshot: Snapshot!
   count: Count!
+  """
+  A list of edges.
+  """
+  edges: [StreamEdge!]!
+  """
+  A list of nodes.
+  """
+  nodes: [Stream!]!
+  """
+  Information to aid in pagination.
+  """
+  pageInfo: PageInfo!
+  snapshot: Snapshot!
 }
 
 enum StreamDirection {
@@ -3814,9 +4755,18 @@ enum StreamDirection {
   SERVER
 }
 
+"""
+An edge in a connection.
+"""
 type StreamEdge {
-  node: Stream!
+  """
+  A cursor for use in pagination
+  """
   cursor: String!
+  """
+  The item at the end of the edge
+  """
+  node: Stream!
 }
 
 union StreamMessage = StreamWsMessage
@@ -3836,8 +4786,8 @@ input StreamOrderInput {
 }
 
 enum StreamProtocol {
-  WS
   SSE
+  WS
 }
 
 type StreamQL {
@@ -3849,46 +4799,65 @@ input StreamQLInput {
 }
 
 type StreamWsMessage {
-  id: ID!
-  head: StreamWsMessageEdit!
+  color: String
   edits: [StreamWsMessageEditRef!]!
+  head: StreamWsMessageEdit!
+  id: ID!
   stream: Stream!
 }
 
 type StreamWsMessageConnection {
-  pageInfo: PageInfo!
-  edges: [StreamWsMessageEdge!]!
-  nodes: [StreamWsMessage!]!
-  snapshot: Snapshot!
   count: Count!
+  """
+  A list of edges.
+  """
+  edges: [StreamWsMessageEdge!]!
+  """
+  A list of nodes.
+  """
+  nodes: [StreamWsMessage!]!
+  """
+  Information to aid in pagination.
+  """
+  pageInfo: PageInfo!
+  snapshot: Snapshot!
 }
 
+"""
+An edge in a connection.
+"""
 type StreamWsMessageEdge {
-  node: StreamWsMessage!
+  """
+  A cursor for use in pagination
+  """
   cursor: String!
+  """
+  The item at the end of the edge
+  """
+  node: StreamWsMessage!
 }
 
 type StreamWsMessageEdit {
-  id: ID!
   alteration: Alteration!
+  createdAt: Timestamp!
   direction: StreamMessageDirection!
   format: StreamWsMessageFormat!
+  id: ID!
   length: Int!
-  createdAt: Timestamp!
   raw: Blob!
 }
 
 type StreamWsMessageEditRef {
-  id: ID!
   alteration: Alteration!
+  id: ID!
 }
 
 enum StreamWsMessageFormat {
   BINARY
-  TEXT
   CLOSE
   PING
   PONG
+  TEXT
 }
 
 enum StreamWsMessageOrderBy {
@@ -3901,130 +4870,139 @@ input StreamWsMessageOrderInput {
 }
 
 type SubscriptionRoot {
-  updatedAIModelCatalog: UpdatedAIModelCatalogPayload!
   createdAIProvider: CreatedAIProviderPayload!
-  updatedAIProvider: UpdatedAIProviderPayload!
-  updatedAIProviderAuthStatus: UpdatedAIProviderAuthStatusPayload!
-  deletedAIProvider: DeletedAIProviderPayload!
   createdAssistantMessage: CreatedAssistantMessagePayload!
   createdAssistantMessageTask: CreatedAssistantMessageTaskPayload!
-  updatedAssistantMessageTask: UpdatedAssistantMessageTaskPayload!
   createdAssistantSession: CreatedAssistantSessionPayload!
-  deletedAssistantSession: DeletedAssistantSessionPayload!
-  updatedAssistantSession: UpdatedAssistantSessionPayload!
   createdAuthenticationToken(requestId: ID!): CreatedAuthenticationTokenPayload!
-  createdAutomateEntryRequest(filter: HTTPQLInput): CreatedAutomateEntryRequestPayload!
   createdAutomateEntry: CreatedAutomateEntryPayload!
-  deletedAutomateEntry: DeletedAutomateEntryPayload!
-  updatedAutomateEntry: UpdatedAutomateEntryPayload!
+  createdAutomateEntryRequest(filter: HTTPQLInput): CreatedAutomateEntryRequestPayload!
   createdAutomateSession: CreatedAutomateSessionPayload!
-  deletedAutomateSession: DeletedAutomateSessionPayload!
-  updatedAutomateSession: UpdatedAutomateSessionPayload!
   createdAutomateTask: CreatedAutomateTaskPayload!
-  deletedAutomateTask: DeletedAutomateTaskPayload!
-  updatedAutomateTask: UpdatedAutomateTaskPayload!
   createdBackup: CreatedBackupPayload!
-  deletedBackup: DeletedBackupPayload!
-  updatedBackup: UpdatedBackupPayload!
-  finishedBackupTask: FinishedBackupTaskPayload!
-  finishedRestoreBackupTask: FinishedRestoreBackupTaskPayload!
-  startedBackupTask: StartedBackupTaskPayload!
-  startedRestoreBackupTask: StartedRestoreBackupTaskPayload!
-  deletedBrowser: DeletedBrowserPayload!
-  installedBrowser: UploadedBrowserPayload!
-  updatedBrowser: UpdatedBrowserPayload!
-  createdDnsUpstream: CreatedDNSUpstreamPayload!
-  deletedDnsUpstream: DeletedDNSUpstreamPayload!
-  updatedDnsUpstream: UpdatedDNSUpstreamPayload!
-  createdDnsRewrite: CreatedDNSRewritePayload!
-  deletedDnsRewrite: DeletedDNSRewritePayload!
-  updatedDnsRewrite: UpdatedDNSRewritePayload!
   createdDataExport: CreatedDataExportPayload!
-  deletedDataExport: DeletedDataExportPayload!
-  updatedDataExport: UpdatedDataExportPayload!
+  createdDnsRewrite: CreatedDNSRewritePayload!
+  createdDnsUpstream: CreatedDNSUpstreamPayload!
   createdEnvironment: CreatedEnvironmentPayload!
-  deletedEnvironment: DeletedEnvironmentPayload!
-  updatedEnvironmentContext: UpdatedEnvironmentContextPayload!
-  updatedEnvironment: UpdatedEnvironmentPayload!
   createdFilterPreset: CreatedFilterPresetPayload!
-  deletedFilterPreset: DeletedFilterPresetPayload!
-  updatedFilterPreset: UpdatedFilterPresetPayload!
   createdFinding: CreatedFindingPayload!
-  deletedFindings: DeletedFindingsPayload!
-  updatedFindings: UpdatedFindingsPayload!
-  deletedHostedFile: DeletedHostedFilePayload!
-  updatedHostedFile: UpdatedHostedFilePayload!
-  uploadedHostedFile: UploadedHostedFilePayload!
   createdInterceptEntry(filter: HTTPQLInput, scopeId: ID): CreatedInterceptEntryPayload!
-  deletedInterceptEntry: DeletedInterceptEntryPayload!
-  updatedInterceptEntry(filter: HTTPQLInput, scopeId: ID): UpdatedInterceptEntryPayload!
-  startedDeleteInterceptEntriesTask: StartedDeleteInterceptEntriesTaskPayload!
-  updatedDeleteInterceptEntriesTask: UpdatedDeleteInterceptEntriesTaskPayload!
-  finishedDeleteInterceptEntriesTask: FinishedDeleteInterceptEntriesTaskPayload!
   createdInterceptMessage: CreatedInterceptMessagePayload!
-  deletedInterceptMessage: DeletedInterceptMessagePayload!
-  updatedInterceptOptions: UpdatedInterceptOptionsPayload!
-  updatedInterceptStatus: UpdatedInterceptStatusPayload!
   createdLogLines(duration: Duration!): CreatedLogLinesPayload!
-  updatedPassthroughOptions: UpdatedPassthroughOptionsPayload!
+  createdOOBInteraction: CreatedOOBInteractionPayload!
+  createdOOBSession: CreatedOOBSessionPayload!
   createdPluginEvent: CreatedPluginEventPayload!
   createdPluginPackage: CreatedPluginPackagePayload!
-  deletedPluginPackage: DeletedPluginPackagePayload!
-  updatedPluginPackage: UpdatedPluginPackagePayload!
-  updatedPluginPackageData(packageId: ID): UpdatedPluginPackageDataPayload!
-  deletedPluginPackageData(packageId: ID): DeletedPluginPackageDataPayload!
-  updatedPlugin: UpdatedPluginPayload!
   createdProject: CreatedProjectPayload!
-  deletedProject: DeletedProjectPayload!
-  updatedProject: UpdatedProjectPayload!
-  selectedProject: SelectedProjectPayload!
-  updatedReplayEntryDraft: UpdatedReplayEntryDraftPayload!
-  updatedReplayEntryWs: UpdatedReplayEntryWsPayload!
-  createdReplaySessionCollection: CreatedReplaySessionCollectionPayload!
-  deletedReplaySessionCollection: DeletedReplaySessionCollectionPayload!
-  updatedReplaySessionCollection: UpdatedReplaySessionCollectionPayload!
   createdReplaySession: CreatedReplaySessionPayload!
-  deletedReplaySession: DeletedReplaySessionPayload!
-  updatedReplaySession: UpdatedReplaySessionPayload!
-  updatedRequestMetadata: UpdatedRequestMetadataPayload!
+  createdReplaySessionCollection: CreatedReplaySessionCollectionPayload!
   createdRequest(filter: HTTPQLInput, scopeId: ID): CreatedRequestPayload!
-  updatedRequest(filter: HTTPQLInput, scopeId: ID): UpdatedRequestPayload!
-  updatedCloudStatus: UpdatedCloudStatusPayload!
   createdScope: CreatedScopePayload!
-  deletedScope: DeletedScopePayload!
-  updatedScope: UpdatedScopePayload!
-  updatedInstanceSettings: UpdatedInstanceSettingsPayload!
-  updatedSitemapEntry(scopeId: ID): UpdatedSitemapEntryPayload!
   createdSitemapEntry(scopeId: ID): CreatedSitemapEntryPayload!
-  deletedSitemapEntry: DeletedSitemapEntriesPayload!
-  createdStreamWsMessage(filter: StreamQLInput): CreatedStreamWsMessagePayload!
-  updatedStreamWsMessage(filter: StreamQLInput): UpdatedStreamWsMessagePayload!
-  deletedStreamWsMessages: DeletedStreamWsMessagesPayload!
   createdStream(protocol: StreamProtocol!, scopeId: ID): CreatedStreamPayload!
-  createdTamperRuleCollection: CreatedTamperRuleCollectionPayload!
-  deletedTamperRuleCollection: DeletedTamperRuleCollectionPayload!
-  updatedTamperRuleCollection: UpdatedTamperRuleCollectionPayload!
+  createdStreamWsMessage(filter: StreamQLInput): CreatedStreamWsMessagePayload!
   createdTamperRule: CreatedTamperRulePayload!
-  deletedTamperRule: DeletedTamperRulePayload!
-  updatedTamperRule: UpdatedTamperRulePayload!
-  startedTask: StartedTaskPayload!
-  finishedTask: FinishedTaskPayload!
+  createdTamperRuleCollection: CreatedTamperRuleCollectionPayload!
+  createdUpstreamPlugin: CreatedUpstreamPluginPayload!
   createdUpstreamProxyHttp: CreatedUpstreamProxyHttpPayload!
   createdUpstreamProxySocks: CreatedUpstreamProxySocksPayload!
-  createdUpstreamPlugin: CreatedUpstreamPluginPayload!
+  createdWorkflow: CreatedWorkflowPayload!
+  deletedAIProvider: DeletedAIProviderPayload!
+  deletedAssistantSession: DeletedAssistantSessionPayload!
+  deletedAutomateEntry: DeletedAutomateEntryPayload!
+  deletedAutomateSession: DeletedAutomateSessionPayload!
+  deletedAutomateTask: DeletedAutomateTaskPayload!
+  deletedBackup: DeletedBackupPayload!
+  deletedBrowser: DeletedBrowserPayload!
+  deletedClientCertificate: DeletedClientCertificatePayload!
+  deletedDataExport: DeletedDataExportPayload!
+  deletedDnsRewrite: DeletedDNSRewritePayload!
+  deletedDnsUpstream: DeletedDNSUpstreamPayload!
+  deletedEnvironment: DeletedEnvironmentPayload!
+  deletedFilterPreset: DeletedFilterPresetPayload!
+  deletedFindings: DeletedFindingsPayload!
+  deletedHostedFile: DeletedHostedFilePayload!
+  deletedInterceptEntry: DeletedInterceptEntryPayload!
+  deletedInterceptMessage: DeletedInterceptMessagePayload!
+  deletedOOBInteractions: DeletedOOBInteractionsPayload!
+  deletedPluginPackage: DeletedPluginPackagePayload!
+  deletedPluginPackageData(packageId: ID): DeletedPluginPackageDataPayload!
+  deletedProject: DeletedProjectPayload!
+  deletedReplaySession: DeletedReplaySessionPayload!
+  deletedReplaySessionCollection: DeletedReplaySessionCollectionPayload!
+  deletedScope: DeletedScopePayload!
+  deletedSitemapEntry: DeletedSitemapEntriesPayload!
+  deletedStreamWsMessages: DeletedStreamWsMessagesPayload!
+  deletedTamperRule: DeletedTamperRulePayload!
+  deletedTamperRuleCollection: DeletedTamperRuleCollectionPayload!
+  deletedUpstreamPlugin: DeletedUpstreamPluginPayload!
   deletedUpstreamProxyHttp: DeletedUpstreamProxyHttpPayload!
   deletedUpstreamProxySocks: DeletedUpstreamProxySocksPayload!
-  deletedUpstreamPlugin: DeletedUpstreamPluginPayload!
+  deletedWorkflow: DeletedWorkflowPayload!
+  expiredViewerProfile: ExpiredViewerProfilePayload!
+  finishedBackupTask: FinishedBackupTaskPayload!
+  finishedDeleteInterceptEntriesTask: FinishedDeleteInterceptEntriesTaskPayload!
+  finishedRestoreBackupTask: FinishedRestoreBackupTaskPayload!
+  finishedTask: FinishedTaskPayload!
+  importedClientCertificate: ImportedClientCertificatePayload!
+  installedBrowser: UploadedBrowserPayload!
+  selectedProject: SelectedProjectPayload!
+  startedBackupTask: StartedBackupTaskPayload!
+  startedDeleteInterceptEntriesTask: StartedDeleteInterceptEntriesTaskPayload!
+  startedRestoreBackupTask: StartedRestoreBackupTaskPayload!
+  startedTask: StartedTaskPayload!
+  updatedAIModelCatalog: UpdatedAIModelCatalogPayload!
+  updatedAIProvider: UpdatedAIProviderPayload!
+  updatedAIProviderAuthStatus: UpdatedAIProviderAuthStatusPayload!
+  updatedAssistantMessageTask: UpdatedAssistantMessageTaskPayload!
+  updatedAssistantSession: UpdatedAssistantSessionPayload!
+  updatedAutomateEntry: UpdatedAutomateEntryPayload!
+  updatedAutomateSession: UpdatedAutomateSessionPayload!
+  updatedAutomateTask: UpdatedAutomateTaskPayload!
+  updatedBackup: UpdatedBackupPayload!
+  updatedBrowser: UpdatedBrowserPayload!
+  updatedClientCertificate: UpdatedClientCertificatePayload!
+  updatedCloudStatus: UpdatedCloudStatusPayload!
+  updatedCompressTask: UpdatedCompressTaskPayload!
+  updatedDataExport: UpdatedDataExportPayload!
+  updatedDeleteInterceptEntriesTask: UpdatedDeleteInterceptEntriesTaskPayload!
+  updatedDnsRewrite: UpdatedDNSRewritePayload!
+  updatedDnsUpstream: UpdatedDNSUpstreamPayload!
+  updatedEnvironment: UpdatedEnvironmentPayload!
+  updatedEnvironmentContext: UpdatedEnvironmentContextPayload!
+  updatedFilterPreset: UpdatedFilterPresetPayload!
+  updatedFindings: UpdatedFindingsPayload!
+  updatedHostedFile: UpdatedHostedFilePayload!
+  updatedInstanceSettings: UpdatedInstanceSettingsPayload!
+  updatedInterceptEntry(filter: HTTPQLInput, scopeId: ID): UpdatedInterceptEntryPayload!
+  updatedInterceptOptions: UpdatedInterceptOptionsPayload!
+  updatedInterceptStatus: UpdatedInterceptStatusPayload!
+  updatedPassthroughOptions: UpdatedPassthroughOptionsPayload!
+  updatedPlugin: UpdatedPluginPayload!
+  updatedPluginPackage: UpdatedPluginPackagePayload!
+  updatedPluginPackageData(packageId: ID): UpdatedPluginPackageDataPayload!
+  updatedProject: UpdatedProjectPayload!
+  updatedReplayEntryDraft: UpdatedReplayEntryDraftPayload!
+  updatedReplayEntryWs: UpdatedReplayEntryWsPayload!
+  updatedReplaySession: UpdatedReplaySessionPayload!
+  updatedReplaySessionCollection: UpdatedReplaySessionCollectionPayload!
+  updatedRequest(filter: HTTPQLInput, scopeId: ID): UpdatedRequestPayload!
+  updatedRequestMetadata: UpdatedRequestMetadataPayload!
+  updatedScope: UpdatedScopePayload!
+  updatedSitemapEntry(scopeId: ID): UpdatedSitemapEntryPayload!
+  updatedStream: UpdatedStreamPayload!
+  updatedStreamWsMessage(filter: StreamQLInput): UpdatedStreamWsMessagePayload!
+  updatedTamperRule: UpdatedTamperRulePayload!
+  updatedTamperRuleCollection: UpdatedTamperRuleCollectionPayload!
+  updatedUpstreamPlugin: UpdatedUpstreamPluginPayload!
   updatedUpstreamProxyHttp: UpdatedUpstreamProxyHttpPayload!
   updatedUpstreamProxySocks: UpdatedUpstreamProxySocksPayload!
-  updatedUpstreamPlugin: UpdatedUpstreamPluginPayload!
-  updatedViewerSettings: UpdatedViewerSettingsPayload!
   updatedViewerAssistantUsage: UpdatedViewerAssistantUsagePayload!
   updatedViewerProfile: UpdatedViewerProfilePayload!
-  expiredViewerProfile: ExpiredViewerProfilePayload!
-  createdWorkflow: CreatedWorkflowPayload!
-  deletedWorkflow: DeletedWorkflowPayload!
+  updatedViewerSettings: UpdatedViewerSettingsPayload!
   updatedWorkflow: UpdatedWorkflowPayload!
+  uploadedHostedFile: UploadedHostedFilePayload!
+  viewerPortableSettingsChanged: PortableSettingsChangedPayload!
 }
 
 input TamperExportScopeInput @oneOf {
@@ -4051,9 +5029,9 @@ input TamperMatcherNameInput {
 union TamperMatcherRaw = TamperMatcherValue | TamperMatcherRegex | TamperMatcherFull
 
 input TamperMatcherRawInput @oneOf {
-  value: TamperMatcherValueInput
-  regex: TamperMatcherRegexInput
   full: TamperMatcherFullInput
+  regex: TamperMatcherRegexInput
+  value: TamperMatcherValueInput
 }
 
 type TamperMatcherRegex {
@@ -4120,7 +5098,11 @@ input TamperOperationFirstLineRawInput {
   replacer: TamperReplacerInput!
 }
 
-union TamperOperationHeader = TamperOperationHeaderRaw | TamperOperationHeaderUpdate | TamperOperationHeaderAdd | TamperOperationHeaderRemove
+union TamperOperationHeader =
+  | TamperOperationHeaderRaw
+  | TamperOperationHeaderUpdate
+  | TamperOperationHeaderAdd
+  | TamperOperationHeaderRemove
 
 type TamperOperationHeaderAdd {
   matcher: TamperMatcherName!
@@ -4133,10 +5115,10 @@ input TamperOperationHeaderAddInput {
 }
 
 input TamperOperationHeaderInput @oneOf {
-  raw: TamperOperationHeaderRawInput
-  update: TamperOperationHeaderUpdateInput
   add: TamperOperationHeaderAddInput
+  raw: TamperOperationHeaderRawInput
   remove: TamperOperationHeaderRemoveInput
+  update: TamperOperationHeaderUpdateInput
 }
 
 type TamperOperationHeaderRaw {
@@ -4197,7 +5179,11 @@ input TamperOperationPathRawInput {
   replacer: TamperReplacerInput!
 }
 
-union TamperOperationQuery = TamperOperationQueryRaw | TamperOperationQueryUpdate | TamperOperationQueryAdd | TamperOperationQueryRemove
+union TamperOperationQuery =
+  | TamperOperationQueryRaw
+  | TamperOperationQueryUpdate
+  | TamperOperationQueryAdd
+  | TamperOperationQueryRemove
 
 type TamperOperationQueryAdd {
   matcher: TamperMatcherName!
@@ -4210,10 +5196,10 @@ input TamperOperationQueryAddInput {
 }
 
 input TamperOperationQueryInput @oneOf {
-  raw: TamperOperationQueryRawInput
-  update: TamperOperationQueryUpdateInput
   add: TamperOperationQueryAddInput
+  raw: TamperOperationQueryRawInput
   remove: TamperOperationQueryRemoveInput
+  update: TamperOperationQueryUpdateInput
 }
 
 type TamperOperationQueryRaw {
@@ -4288,9 +5274,18 @@ input TamperOperationStreamWsMessageRawInput {
   replacer: TamperReplacerInput!
 }
 
-union TamperReplacer = TamperReplacerTerm | TamperReplacerWorkflow
+union TamperReplacer = TamperReplacerTerm | TamperReplacerEnvironment | TamperReplacerWorkflow
+
+type TamperReplacerEnvironment {
+  variableName: String!
+}
+
+input TamperReplacerEnvironmentInput {
+  variableName: String!
+}
 
 input TamperReplacerInput @oneOf {
+  environment: TamperReplacerEnvironmentInput
   term: TamperReplacerTermInput
   workflow: TamperReplacerWorkflowInput
 }
@@ -4312,13 +5307,13 @@ input TamperReplacerWorkflowInput {
 }
 
 type TamperRule {
+  collection: TamperRuleCollection!
+  condition: Query
+  enable: TamperRuleEnable
+  id: ID!
   name: String!
   section: TamperSection!
-  condition: Query
   sources: [Source!]!
-  id: ID!
-  enable: TamperRuleEnable
-  collection: TamperRuleCollection!
 }
 
 type TamperRuleCollection {
@@ -4327,33 +5322,57 @@ type TamperRuleCollection {
   rules: [TamperRule!]!
 }
 
+"""
+An edge in a connection.
+"""
 type TamperRuleCollectionEdge {
-  node: TamperRuleCollection!
+  """
+  A cursor for use in pagination
+  """
   cursor: String!
+  """
+  The item at the end of the edge
+  """
+  node: TamperRuleCollection!
 }
 
 type TamperRuleEnable {
   rank: Rank!
 }
 
-union TamperSection = TamperSectionRequestMethod | TamperSectionRequestPath | TamperSectionRequestQuery | TamperSectionRequestBody | TamperSectionRequestFirstLine | TamperSectionRequestHeader | TamperSectionRequestAll | TamperSectionRequestSNI | TamperSectionResponseBody | TamperSectionResponseStatusCode | TamperSectionResponseFirstLine | TamperSectionResponseHeader | TamperSectionResponseAll | TamperSectionStreamWsMessageUpstream | TamperSectionStreamWsMessageDownstream
+union TamperSection =
+  | TamperSectionRequestMethod
+  | TamperSectionRequestPath
+  | TamperSectionRequestQuery
+  | TamperSectionRequestBody
+  | TamperSectionRequestFirstLine
+  | TamperSectionRequestHeader
+  | TamperSectionRequestAll
+  | TamperSectionRequestSNI
+  | TamperSectionResponseBody
+  | TamperSectionResponseStatusCode
+  | TamperSectionResponseFirstLine
+  | TamperSectionResponseHeader
+  | TamperSectionResponseAll
+  | TamperSectionStreamWsMessageUpstream
+  | TamperSectionStreamWsMessageDownstream
 
 input TamperSectionInput @oneOf {
-  requestMethod: TamperSectionRequestMethodInput
-  requestPath: TamperSectionRequestPathInput
-  requestQuery: TamperSectionRequestQueryInput
+  requestAll: TamperSectionRequestAllInput
   requestBody: TamperSectionRequestBodyInput
   requestFirstLine: TamperSectionRequestFirstLineInput
   requestHeader: TamperSectionRequestHeaderInput
-  requestAll: TamperSectionRequestAllInput
+  requestMethod: TamperSectionRequestMethodInput
+  requestPath: TamperSectionRequestPathInput
+  requestQuery: TamperSectionRequestQueryInput
   requestSNI: TamperSectionRequestSNIInput
+  responseAll: TamperSectionResponseAllInput
   responseBody: TamperSectionResponseBodyInput
-  responseStatusCode: TamperSectionResponseStatusCodeInput
   responseFirstLine: TamperSectionResponseFirstLineInput
   responseHeader: TamperSectionResponseHeaderInput
-  responseAll: TamperSectionResponseAllInput
-  streamWsMessageUpstream: TamperSectionStreamWsMessageInput
+  responseStatusCode: TamperSectionResponseStatusCodeInput
   streamWsMessageDownstream: TamperSectionStreamWsMessageInput
+  streamWsMessageUpstream: TamperSectionStreamWsMessageInput
 }
 
 type TamperSectionRequestAll {
@@ -4478,36 +5497,39 @@ type TamperSummary {
 }
 
 interface Task {
-  id: ID!
   createdAt: DateTime!
+  id: ID!
 }
 
 type TaskInProgressUserError implements UserError {
-  taskId: ID!
   code: String!
+  taskId: ID!
 }
 
 enum TaskStatus {
-  DONE
   CANCELLED
+  DONE
   ERROR
 }
 
 input TestAIProviderDraftInput {
-  configuration: AIProviderConfigurationInput!
   auth: AIProviderAuthInput
+  configuration: AIProviderConfigurationInput!
 }
 
 union TestAIProviderError = UnknownIdUserError | AIUserError | OtherUserError
 
+"""
+A draft or a stored provider.
+"""
 input TestAIProviderInput @oneOf {
   draft: TestAIProviderDraftInput
   id: ID
 }
 
 type TestAIProviderPayload {
-  success: Boolean
   error: TestAIProviderError
+  success: Boolean
 }
 
 input TestExtractorInput {
@@ -4527,13 +5549,13 @@ input TestTamperRuleInput {
 }
 
 type TestTamperRulePayload {
-  raw: Blob
   error: TestTamperRuleError
+  raw: Blob
 }
 
 input TestUpstreamProxyHttpInput {
-  connection: ConnectionInfoInput!
   auth: UpstreamProxyAuthInput
+  connection: ConnectionInfoInput!
 }
 
 type TestUpstreamProxyHttpPayload {
@@ -4541,8 +5563,8 @@ type TestUpstreamProxyHttpPayload {
 }
 
 input TestUpstreamProxySocksInput {
-  connection: ConnectionInfoInput!
   auth: UpstreamProxyAuthInput
+  connection: ConnectionInfoInput!
   includeDns: Boolean!
 }
 
@@ -4559,21 +5581,21 @@ input TestWorkflowActiveInput {
 }
 
 type TestWorkflowActivePayload {
-  runState: JsonObject
   error: TestWorkflowActiveError
+  runState: JsonObject
 }
 
 union TestWorkflowConvertError = WorkflowUserError | PermissionDeniedUserError | OtherUserError
 
 input TestWorkflowConvertInput {
-  definition: JsonObject!
   data: Blob!
+  definition: JsonObject!
 }
 
 type TestWorkflowConvertPayload {
+  error: TestWorkflowConvertError
   output: Blob
   runState: JsonObject
-  error: TestWorkflowConvertError
 }
 
 union TestWorkflowPassiveError = WorkflowUserError | PermissionDeniedUserError | OtherUserError
@@ -4585,8 +5607,8 @@ input TestWorkflowPassiveInput {
 }
 
 type TestWorkflowPassivePayload {
-  runState: JsonObject
   error: TestWorkflowPassiveError
+  runState: JsonObject
 }
 
 scalar Timestamp
@@ -4598,15 +5620,15 @@ type ToggleDNSRewritePayload {
 union TogglePluginError = UnknownIdUserError | PluginUserError | OtherUserError
 
 type TogglePluginPayload {
-  plugin: Plugin
   error: TogglePluginError
+  plugin: Plugin
 }
 
 union ToggleTamperRuleError = UnknownIdUserError | OtherUserError
 
 type ToggleTamperRulePayload {
-  rule: TamperRule
   error: ToggleTamperRuleError
+  rule: TamperRule
 }
 
 type ToggleUpstreamPluginPayload {
@@ -4624,16 +5646,16 @@ type ToggleUpstreamProxySocksPayload {
 union ToggleWorkflowError = UnknownIdUserError | OtherUserError
 
 type ToggleWorkflowPayload {
-  workflow: Workflow
   error: ToggleWorkflowError
+  workflow: Workflow
 }
 
 scalar Token
 
 input TrackInput {
+  createdAt: Timestamp!
   name: String!
   value: JsonObject!
-  createdAt: Timestamp!
 }
 
 type TrackPayload {
@@ -4655,8 +5677,12 @@ type UninstallPluginPackagesPayload {
 }
 
 type UnknownIdUserError implements UserError {
-  id: ID!
   code: String!
+  id: ID!
+}
+
+type UnknownPortableSettings {
+  data: JSON!
 }
 
 type UnsupportedPlatformUserError implements UserError {
@@ -4665,29 +5691,44 @@ type UnsupportedPlatformUserError implements UserError {
 
 union UpdateAIModelError = UnknownIdUserError | AIUserError | OtherUserError
 
+"""
+Omitted fields keep their value, null clears `reasoningEfforts` and `limits`.
+"""
 input UpdateAIModelInput {
-  displayName: String
   capabilities: AIModelCapabilitiesInput
-  reasoningEfforts: [AIReasoningEffort!]
+  displayName: String
   limits: AIModelLimitsInput
+  reasoningEfforts: [AIReasoningEffort!]
 }
 
 type UpdateAIModelPayload {
-  model: AIModel
   error: UpdateAIModelError
+  model: AIModel
 }
 
-union UpdateAIProviderError = UnknownIdUserError | AliasTakenUserError | AIUserError | PermissionDeniedUserError | CloudUserError | OtherUserError
+union UpdateAIProviderError =
+  | UnknownIdUserError
+  | AliasTakenUserError
+  | AIUserError
+  | PermissionDeniedUserError
+  | CloudUserError
+  | OtherUserError
 
 input UpdateAIProviderInput {
   alias: Alias!
-  configuration: AIProviderConfigurationInput
+  """
+  Omitted to keep the stored credentials.
+  """
   auth: AIProviderAuthInput
+  """
+  Omitted to keep the current configuration.
+  """
+  configuration: AIProviderConfigurationInput
 }
 
 type UpdateAIProviderPayload {
-  provider: AIProvider
   error: UpdateAIProviderError
+  provider: AIProvider
 }
 
 union UpdateAutomateSessionError = PermissionDeniedUserError | CloudUserError | OtherUserError
@@ -4699,45 +5740,65 @@ input UpdateAutomateSessionInput {
 }
 
 type UpdateAutomateSessionPayload {
-  session: AutomateSession
   error: UpdateAutomateSessionError
+  session: AutomateSession
 }
 
-union UpdateBrowserError = RenderFailedUserError | UnsupportedPlatformUserError | CloudUserError | OtherUserError
+union UpdateBrowserError =
+  | RenderFailedUserError
+  | UnsupportedPlatformUserError
+  | CloudUserError
+  | OtherUserError
 
 type UpdateBrowserPayload {
   browser: Browser
   error: UpdateBrowserError
 }
 
+input UpdateClientCertificateInput {
+  allowlist: [String!]
+  denylist: [String!]
+  enabled: Boolean!
+}
+
+type UpdateClientCertificatePayload {
+  certificate: ClientCertificate
+  error: ClientCertificateError
+}
+
 union UpdateDNSRewriteError = UnknownIdUserError | OtherUserError
 
 input UpdateDNSRewriteInput {
-  resolution: DNSResolverInput!
   allowlist: [String!]!
   denylist: [String!]!
+  resolution: DNSResolverInput!
 }
 
 type UpdateDNSRewritePayload {
-  rewrite: DNSRewrite
   error: UpdateDNSRewriteError
+  rewrite: DNSRewrite
 }
 
 input UpdateDNSUpstreamInput {
-  name: String!
   ip: String!
+  name: String!
 }
 
 type UpdateDNSUpstreamPayload {
   upstream: DNSUpstream!
 }
 
-union UpdateEnvironmentError = UnknownIdUserError | NameTakenUserError | NewerVersionUserError | PermissionDeniedUserError | OtherUserError
+union UpdateEnvironmentError =
+  | UnknownIdUserError
+  | NameTakenUserError
+  | NewerVersionUserError
+  | PermissionDeniedUserError
+  | OtherUserError
 
 input UpdateEnvironmentInput {
   name: String!
-  version: Int!
   variables: [EnvironmentVariableInput!]!
+  version: Int!
 }
 
 type UpdateEnvironmentPayload {
@@ -4748,28 +5809,44 @@ type UpdateEnvironmentPayload {
 union UpdateFilterPresetError = NameTakenUserError | AliasTakenUserError | OtherUserError
 
 input UpdateFilterPresetInput {
-  name: String!
   alias: Alias!
   clause: QueryInput!
   global: Boolean!
+  name: String!
 }
 
 type UpdateFilterPresetPayload {
-  filter: FilterPreset
   error: UpdateFilterPresetError
+  filter: FilterPreset
 }
 
 union UpdateFindingError = UnknownIdUserError | OtherUserError
 
 input UpdateFindingInput {
-  title: String
   description: String
   hidden: Boolean
+  title: String
 }
 
 type UpdateFindingPayload {
-  finding: Finding
   error: UpdateFindingError
+  finding: Finding
+}
+
+input UpdatePortableSettingsInput {
+  data: JSON!
+  """
+  Revision `previewPortableSettings` returned; both hashes must match.
+  """
+  expectedRevision: PortableSettingsRevisionInput!
+  """
+  Subsets to write; omitted or empty means all of them.
+  """
+  subsets: [PortableSettingsSubset!]! = []
+}
+
+type UpdatePortableSettingsPayload {
+  settings: PortableSettings!
 }
 
 input UpdateReplayEntryDraftInput @oneOf {
@@ -4783,10 +5860,10 @@ type UpdateReplayEntryDraftPayload {
 }
 
 input UpdateReplayEntryHttpDraftInput {
-  raw: Blob!
   connection: ConnectionInfoInput!
-  settings: ReplayEntryHttpSettingsInput!
   editorState: Blob!
+  raw: Blob!
+  settings: ReplayEntryHttpSettingsInput!
 }
 
 input UpdateReplayEntryHttpPipelineDraftHttpEntriesInput {
@@ -4794,10 +5871,10 @@ input UpdateReplayEntryHttpPipelineDraftHttpEntriesInput {
 }
 
 input UpdateReplayEntryHttpPipelineDraftHttpEntryOperationInput {
-  operation: ReplayEntryHttpPipelineDraftHttpEntryOperationKind!
-  requestSource: RequestSourceInput
   httpEntryId: ID
+  operation: ReplayEntryHttpPipelineDraftHttpEntryOperationKind!
   rank: RankInput
+  requestSource: RequestSourceInput
 }
 
 input UpdateReplayEntryHttpPipelineDraftInput {
@@ -4805,11 +5882,11 @@ input UpdateReplayEntryHttpPipelineDraftInput {
 }
 
 input UpdateReplayEntryWsDraftInput {
-  raw: Blob!
   direction: StreamMessageDirection!
-  format: StreamWsMessageFormat!
-  settings: ReplayEntryWsSettingsInput!
   editorState: Blob!
+  format: StreamWsMessageFormat!
+  raw: Blob!
+  settings: ReplayEntryWsSettingsInput!
 }
 
 type UpdateReplaySessionSettingsPayload {
@@ -4828,35 +5905,61 @@ type UpdateRequestMetadataPayload {
 union UpdateScopeError = InvalidGlobTermsUserError | OtherUserError
 
 input UpdateScopeInput {
-  name: String!
   allowlist: [String!]!
   denylist: [String!]!
+  name: String!
 }
 
 type UpdateScopePayload {
-  scope: Scope
   error: UpdateScopeError
+  scope: Scope
 }
 
-union UpdateTamperRuleError = UnknownIdUserError | InvalidRegexUserError | InvalidHTTPQLUserError | OtherUserError
+union UpdateStreamError = UnknownIdUserError | OtherUserError
+
+input UpdateStreamInput {
+  color: String
+}
+
+type UpdateStreamPayload {
+  error: UpdateStreamError
+  stream: Stream
+}
+
+union UpdateStreamWsMessageError = UnknownIdUserError | OtherUserError
+
+input UpdateStreamWsMessageInput {
+  color: String
+}
+
+type UpdateStreamWsMessagePayload {
+  error: UpdateStreamWsMessageError
+  message: StreamWsMessage
+}
+
+union UpdateTamperRuleError =
+  | UnknownIdUserError
+  | InvalidRegexUserError
+  | InvalidHTTPQLUserError
+  | OtherUserError
 
 input UpdateTamperRuleInput {
+  condition: QueryInput
   name: String!
   section: TamperSectionInput!
-  condition: QueryInput
   sources: [Source!]!
 }
 
 type UpdateTamperRulePayload {
-  rule: TamperRule
   error: UpdateTamperRuleError
+  rule: TamperRule
 }
 
 input UpdateUpstreamPluginInput {
-  enabled: Boolean!
-  pluginId: ID!
   allowlist: [String!]!
   denylist: [String!]!
+  enabled: Boolean!
+  pluginId: ID!
 }
 
 type UpdateUpstreamPluginPayload {
@@ -4864,11 +5967,11 @@ type UpdateUpstreamPluginPayload {
 }
 
 input UpdateUpstreamProxyHttpInput {
-  enabled: Boolean!
-  connection: ConnectionInfoInput!
-  auth: UpstreamProxyAuthInput
   allowlist: [String!]!
+  auth: UpstreamProxyAuthInput
+  connection: ConnectionInfoInput!
   denylist: [String!]!
+  enabled: Boolean!
 }
 
 type UpdateUpstreamProxyHttpPayload {
@@ -4876,12 +5979,12 @@ type UpdateUpstreamProxyHttpPayload {
 }
 
 input UpdateUpstreamProxySocksInput {
-  enabled: Boolean!
-  connection: ConnectionInfoInput!
-  auth: UpstreamProxyAuthInput
-  includeDns: Boolean!
   allowlist: [String!]!
+  auth: UpstreamProxyAuthInput
+  connection: ConnectionInfoInput!
   denylist: [String!]!
+  enabled: Boolean!
+  includeDns: Boolean!
 }
 
 type UpdateUpstreamProxySocksPayload {
@@ -4889,23 +5992,27 @@ type UpdateUpstreamProxySocksPayload {
 }
 
 input UpdateViewerSettingsInput {
-  migrations: JSON!
   data: JSON!
+  migrations: JSON!
 }
 
 type UpdateViewerSettingsPayload {
   settings: UserSettings
 }
 
-union UpdateWorkflowError = UnknownIdUserError | ReadOnlyUserError | WorkflowUserError | OtherUserError
+union UpdateWorkflowError =
+  | UnknownIdUserError
+  | ReadOnlyUserError
+  | WorkflowUserError
+  | OtherUserError
 
 input UpdateWorkflowInput {
   definition: JsonObject!
 }
 
 type UpdateWorkflowPayload {
-  workflow: Workflow
   error: UpdateWorkflowError
+  workflow: Workflow
 }
 
 type UpdatedAIModelCatalogPayload {
@@ -4953,8 +6060,16 @@ type UpdatedBrowserPayload {
   browser: Browser!
 }
 
+type UpdatedClientCertificatePayload {
+  certificate: ClientCertificate!
+}
+
 type UpdatedCloudStatusPayload {
   cloudStatus: CloudStatus!
+}
+
+type UpdatedCompressTaskPayload {
+  task: CompressTask!
 }
 
 type UpdatedDNSRewritePayload {
@@ -4971,8 +6086,8 @@ type UpdatedDataExportPayload {
 }
 
 type UpdatedDeleteInterceptEntriesTaskPayload {
-  task: DeleteInterceptEntriesTask!
   snapshot: Snapshot!
+  task: DeleteInterceptEntriesTask!
 }
 
 type UpdatedEnvironmentContextPayload {
@@ -5005,10 +6120,12 @@ type UpdatedInstanceSettingsPayload {
   settings: InstanceSettings!
 }
 
-type UpdatedInterceptEntryPayload {
+type UpdatedInterceptEntry {
   interceptEntryEdge(order: InterceptEntryOrderInput): InterceptEntryEdge!
   snapshot: Snapshot!
 }
+
+union UpdatedInterceptEntryPayload = UpdatedInterceptEntry | FilteredInterceptEntry
 
 type UpdatedInterceptOptionsPayload {
   options: InterceptOptions!
@@ -5058,15 +6175,17 @@ type UpdatedReplaySessionPayload {
   snapshot: Snapshot!
 }
 
+type UpdatedRequest {
+  requestEdge(order: RequestResponseOrderInput): RequestEdge!
+  snapshot: Snapshot!
+}
+
 type UpdatedRequestMetadataPayload {
   metadata: RequestMetadata!
   snapshot: Snapshot!
 }
 
-type UpdatedRequestPayload {
-  requestEdge(order: RequestResponseOrderInput): RequestEdge!
-  snapshot: Snapshot!
-}
+union UpdatedRequestPayload = UpdatedRequest | FilteredRequest
 
 type UpdatedScopePayload {
   scopeEdge: ScopeEdge!
@@ -5074,11 +6193,16 @@ type UpdatedScopePayload {
 }
 
 type UpdatedSitemapEntryPayload {
-  sitemapEntryEdge: SitemapEntryEdge!
-  requestEdge(order: RequestResponseOrderInput): RequestEdge!
-  oldRequest: Request
   ancestorIds: [ID!]!
+  oldRequest: Request
+  requestEdge(order: RequestResponseOrderInput): RequestEdge!
+  sitemapEntryEdge: SitemapEntryEdge!
   snapshot: Snapshot!
+}
+
+type UpdatedStreamPayload {
+  snapshot: Snapshot!
+  stream: Stream!
 }
 
 type UpdatedStreamWsMessage {
@@ -5129,8 +6253,8 @@ type UpdatedWorkflowPayload {
 scalar Upload
 
 input UploadHostedFileInput {
-  name: String!
   file: Upload!
+  name: String!
 }
 
 type UploadHostedFilePayload {
@@ -5146,24 +6270,24 @@ type UploadedHostedFilePayload {
 }
 
 type UpstreamPlugin {
-  id: ID!
-  enabled: Boolean!
-  rank: Rank!
   allowlist: [String!]!
   denylist: [String!]!
+  enabled: Boolean!
+  id: ID!
   plugin: PluginBackend!
+  rank: Rank!
 }
 
 union UpstreamProxyAuth = UpstreamProxyAuthBasic
 
 type UpstreamProxyAuthBasic {
-  username: String!
   password: Sensitive!
+  username: String!
 }
 
 input UpstreamProxyAuthBasicInput {
-  username: String!
   password: Sensitive!
+  username: String!
 }
 
 input UpstreamProxyAuthInput @oneOf {
@@ -5171,28 +6295,31 @@ input UpstreamProxyAuthInput @oneOf {
 }
 
 type UpstreamProxyHttp {
-  id: ID!
-  enabled: Boolean!
-  connection: ConnectionInfo!
-  auth: UpstreamProxyAuth
-  rank: Rank!
   allowlist: [String!]!
+  auth: UpstreamProxyAuth
+  connection: ConnectionInfo!
   denylist: [String!]!
+  enabled: Boolean!
+  id: ID!
+  rank: Rank!
 }
 
 type UpstreamProxySocks {
-  id: ID!
-  enabled: Boolean!
-  includeDns: Boolean!
-  connection: ConnectionInfo!
-  auth: UpstreamProxyAuth
-  rank: Rank!
   allowlist: [String!]!
+  auth: UpstreamProxyAuth
+  connection: ConnectionInfo!
   denylist: [String!]!
+  enabled: Boolean!
+  id: ID!
+  includeDns: Boolean!
+  rank: Rank!
 }
 
 scalar Uri
 
+"""
+URL is a String implementing the [URL Standard](http://url.spec.whatwg.org/)
+"""
 scalar Url
 
 union User = CloudUser | GuestUser | ScriptUser
@@ -5216,13 +6343,13 @@ type UserProfile {
 }
 
 type UserSettings {
-  migrations: JSON!
   data: JSON!
+  migrations: JSON!
 }
 
 type UserSubscription {
-  plan: UserSubscriptionPlan!
   entitlements: [UserEntitlement!]!
+  plan: UserSubscriptionPlan!
 }
 
 type UserSubscriptionPlan {
@@ -5243,34 +6370,43 @@ type WSUserError implements UserError {
 }
 
 type Workflow {
-  id: ID!
-  name: String!
-  kind: WorkflowKind!
+  createdAt: DateTime!
+  definition: JsonObject!
   enabled: Boolean!
   global: Boolean!
+  id: ID!
+  kind: WorkflowKind!
+  name: String!
   readOnly: Boolean!
-  definition: JsonObject!
-  createdAt: DateTime!
   updatedAt: DateTime!
 }
 
+"""
+An edge in a connection.
+"""
 type WorkflowEdge {
-  node: Workflow!
+  """
+  A cursor for use in pagination
+  """
   cursor: String!
+  """
+  The item at the end of the edge
+  """
+  node: Workflow!
 }
 
 enum WorkflowErrorReason {
-  INVALID_TRIGGER
+  EXECUTION_ERROR
   INVALID_INPUT
   INVALID_PROPERTY
-  EXECUTION_ERROR
+  INVALID_TRIGGER
   INVALID_WORKFLOW
 }
 
 enum WorkflowKind {
+  ACTIVE
   CONVERT
   PASSIVE
-  ACTIVE
 }
 
 type WorkflowNodeDefinition {
@@ -5278,22 +6414,22 @@ type WorkflowNodeDefinition {
 }
 
 type WorkflowTask implements Task {
-  id: ID!
   createdAt: DateTime!
+  id: ID!
   workflow: Workflow!
 }
 
 type WorkflowUserError implements UserError {
   code: String!
-  reason: WorkflowErrorReason!
-  node: String
   message: String!
+  node: String
+  reason: WorkflowErrorReason!
 }
 
 type Workspace {
+  generation: Int!
   id: ID!
   name: String!
-  generation: Int!
 }
 
 enum XaiProviderAPI {
@@ -5306,3 +6442,16 @@ input XaiProviderConfigurationInput {
   url: Url
 }
 
+directive @cloud on FIELD_DEFINITION
+directive @deprecated(
+  reason: String = "No longer supported"
+) on FIELD_DEFINITION | ARGUMENT_DEFINITION | INPUT_FIELD_DEFINITION | ENUM_VALUE
+directive @include(if: Boolean!) on FIELD | FRAGMENT_SPREAD | INLINE_FRAGMENT
+directive @oneOf on INPUT_OBJECT
+directive @skip(if: Boolean!) on FIELD | FRAGMENT_SPREAD | INLINE_FRAGMENT
+directive @specifiedBy(url: String!) on SCALAR
+schema {
+  query: QueryRoot
+  mutation: MutationRoot
+  subscription: SubscriptionRoot
+}

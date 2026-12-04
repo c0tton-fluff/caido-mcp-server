@@ -135,7 +135,9 @@ type TamperOperation struct {
 	// Value is the replacement text.
 	Value string `json:"value,omitempty" jsonschema:"Replacement text. Not allowed for remove."`
 	// WorkflowID replaces the matched content with a workflow's output.
-	WorkflowID string `json:"workflow_id,omitempty" jsonschema:"Use a convert workflow as the replacement instead of value. Mutually exclusive with value."`
+	WorkflowID string `json:"workflow_id,omitempty" jsonschema:"Use a convert workflow as the replacement instead of value. Mutually exclusive with value and env_var."`
+	// EnvVar replaces the matched content with a Caido environment variable.
+	EnvVar string `json:"env_var,omitempty" jsonschema:"Use a Caido environment variable as the replacement instead of value. Mutually exclusive with value and workflow_id."`
 }
 
 // tamperSectionNames returns the tool-facing section names, sorted, for
@@ -336,22 +338,37 @@ func buildTamperReplacer(
 	kind string, opSpec tamperOpSpec, op TamperOperation,
 ) (map[string]any, error) {
 	if !opSpec.replacer {
-		if op.Value != "" || op.WorkflowID != "" {
+		if op.Value != "" || op.WorkflowID != "" || op.EnvVar != "" {
 			return nil, fmt.Errorf(
-				"operation %q deletes the field and takes no value "+
-					"or workflow_id", kind,
+				"operation %q deletes the field and takes no value, "+
+					"workflow_id, or env_var", kind,
 			)
 		}
 		return nil, nil
 	}
+	sources := 0
+	if op.Value != "" {
+		sources++
+	}
 	if op.WorkflowID != "" {
-		if op.Value != "" {
-			return nil, fmt.Errorf(
-				"value and workflow_id are mutually exclusive",
-			)
-		}
+		sources++
+	}
+	if op.EnvVar != "" {
+		sources++
+	}
+	if sources > 1 {
+		return nil, fmt.Errorf(
+			"value, workflow_id, and env_var are mutually exclusive",
+		)
+	}
+	if op.WorkflowID != "" {
 		return map[string]any{
 			"workflow": map[string]any{"id": op.WorkflowID},
+		}, nil
+	}
+	if op.EnvVar != "" {
+		return map[string]any{
+			"environment": map[string]any{"variableName": op.EnvVar},
 		}, nil
 	}
 	// An empty value is meaningful: it blanks the matched content.

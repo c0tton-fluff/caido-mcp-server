@@ -50,7 +50,8 @@ func toolNames(list []*mcp.Tool) []string {
 func TestToolsetSelection(t *testing.T) {
 	history := []string{
 		"caido_convert_body", "caido_diff_responses", "caido_get_request",
-		"caido_get_sitemap", "caido_list_requests",
+		"caido_get_sitemap", "caido_highlight", "caido_list_requests",
+		"caido_wait_for_request",
 	}
 	findings := []string{
 		"caido_create_finding", "caido_delete_findings", "caido_export_findings",
@@ -65,6 +66,7 @@ func TestToolsetSelection(t *testing.T) {
 		{"two toolsets, order and case do not matter", []string{" Findings", "HISTORY"}, slices.Concat(history, findings)},
 		{"duplicates collapse", []string{"history", "history"}, history},
 		{"race", []string{"race"}, []string{"caido_race_pipeline", "caido_race_window_send"}},
+		{"oob", []string{"oob"}, []string{"caido_oob_clear", "caido_oob_list", "caido_oob_session", "caido_oob_wait"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -168,8 +170,8 @@ func TestToolsetsCombineWithRestrictions(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(list) != 5 || reported != 5 {
-			t.Fatalf("listed %d, reported %d, want 5", len(list), reported)
+		if len(list) != 7 || reported != 7 {
+			t.Fatalf("listed %d, reported %d, want 7", len(list), reported)
 		}
 	})
 }

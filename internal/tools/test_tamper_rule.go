@@ -151,7 +151,7 @@ func RegisterTestTamperRuleTool(
 			`Use this to verify a rule before creating it -- the ` +
 			`"changed" field reports whether the rule matched at all. ` +
 			`Params: raw (required), section (required), ` +
-			`operation (mode + params) or legacy match/replace.`,
+			`operation (mode + params; env_var replaces from Caido env) or legacy match/replace.`,
 		InputSchema: schemaFor[TestTamperRuleInput](func(s *jsonschema.Schema) {
 			if p := prop(s, "raw"); p != nil {
 				p.MaxLength = intPtr(maxRawRequestBytes)

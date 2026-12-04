@@ -57,13 +57,14 @@ func (g toolGroup) registrations(
 var toolGroups = []toolGroup{
 	{
 		name:  "history",
-		about: "Captured HTTP traffic: list, read, diff, sitemap, body conversion, real-time wait.",
+		about: "Captured HTTP traffic: list, read, diff, sitemap, body conversion, highlight, real-time wait.",
 		tools: []registerFunc{
 			RegisterListRequestsTool,
 			RegisterGetRequestTool,
 			RegisterDiffResponsesTool,
 			RegisterGetSitemapTool,
 			RegisterConvertBodyTool,
+			RegisterHighlightTool,
 		},
 		tokenTools: []tokenRegisterFunc{
 			RegisterWaitForRequestToolWith,
@@ -199,10 +200,12 @@ var toolGroups = []toolGroup{
 			RegisterCreateProjectTool,
 			RegisterRenameProjectTool,
 			RegisterDeleteProjectTool,
+			RegisterCompressProjectTool,
 			RegisterListFiltersTool,
 			RegisterCreateFilterTool,
 			RegisterDeleteFilterTool,
 			RegisterListHostedFilesTool,
+			RegisterListClientCertificatesTool,
 			RegisterListTasksTool,
 			RegisterCancelTaskTool,
 			RegisterListPluginsTool,

@@ -1,6 +1,7 @@
 package tools_test
 
 import (
+	"encoding/base64"
 	"strings"
 	"testing"
 
@@ -478,4 +479,196 @@ func TestDeleteTamperRuleTool(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestTamperEnvVarReplacer(t *testing.T) {
+	t.Run("create_tamper_rule emits environment variableName across modes", func(t *testing.T) {
+		cases := []struct {
+			name   string
+			op     map[string]any
+			wantOp string
+		}{
+			{
+				name:   "add",
+				op:     map[string]any{"kind": "add", "name": "Authorization", "env_var": "AUTH_TOKEN"},
+				wantOp: "add",
+			},
+			{
+				name:   "updateValue",
+				op:     map[string]any{"kind": "updateValue", "name": "X-API-Key", "env_var": "API_KEY"},
+				wantOp: "update",
+			},
+			{
+				name:   "updateRaw",
+				op:     map[string]any{"kind": "updateRaw", "match": "TOKEN_PLACEHOLDER", "env_var": "SECRET"},
+				wantOp: "raw",
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				env := testutil.NewMCPTestEnv(t, func(s *mcp.Server, c *caido.Client) {
+					tools.RegisterCreateTamperRuleTool(s, c)
+				})
+				env.Mock.ValidateAgainstSchema()
+				env.Mock.On("CreateTamperRule", map[string]any{
+					"createTamperRule": map[string]any{
+						"error": nil,
+						"rule":  map[string]any{"id": "rule-env", "name": "Env Rule"},
+					},
+				})
+
+				res := env.CallTool(t, "caido_create_tamper_rule", map[string]any{
+					"collection_id": "col-1",
+					"name":          "Env Rule",
+					"section":       "requestHeader",
+					"operation":     tc.op,
+				})
+				if res.IsError {
+					t.Fatalf("unexpected error: %v", res.Content)
+				}
+
+				vars := env.Mock.LastVariables("CreateTamperRule")
+				inputMap, _ := vars["input"].(map[string]any)
+				sectionMap, _ := inputMap["section"].(map[string]any)
+				hdr, _ := sectionMap["requestHeader"].(map[string]any)
+				opMap, _ := hdr["operation"].(map[string]any)
+				opBody, _ := opMap[tc.wantOp].(map[string]any)
+				replacer, _ := opBody["replacer"].(map[string]any)
+				if len(replacer) != 1 {
+					t.Fatalf("replacer must have 1 oneof key, got %v", replacer)
+				}
+				envObj, ok := replacer["environment"].(map[string]any)
+				if !ok || envObj["variableName"] != tc.op["env_var"] {
+					t.Fatalf("replacer = %#v, want environment.variableName=%q", replacer, tc.op["env_var"])
+				}
+			})
+		}
+	})
+
+	t.Run("update_tamper_rule emits environment variableName", func(t *testing.T) {
+		env := testutil.NewMCPTestEnv(t, func(s *mcp.Server, c *caido.Client) {
+			tools.RegisterUpdateTamperRuleTool(s, c)
+		})
+		env.Mock.ValidateAgainstSchema()
+		env.Mock.On("UpdateTamperRule", map[string]any{
+			"updateTamperRule": map[string]any{
+				"error": nil,
+				"rule":  map[string]any{"id": "rule-1", "name": "Updated"},
+			},
+		})
+
+		res := env.CallTool(t, "caido_update_tamper_rule", map[string]any{
+			"id":      "rule-1",
+			"name":    "Updated",
+			"section": "requestHeader",
+			"operation": map[string]any{
+				"kind":    "updateValue",
+				"name":    "Authorization",
+				"env_var": "BEARER_SECRET",
+			},
+		})
+		if res.IsError {
+			t.Fatalf("unexpected error: %v", res.Content)
+		}
+
+		vars := env.Mock.LastVariables("UpdateTamperRule")
+		inputMap, _ := vars["input"].(map[string]any)
+		sectionMap, _ := inputMap["section"].(map[string]any)
+		hdr, _ := sectionMap["requestHeader"].(map[string]any)
+		opMap, _ := hdr["operation"].(map[string]any)
+		updateBody, _ := opMap["update"].(map[string]any)
+		replacer, _ := updateBody["replacer"].(map[string]any)
+		envObj, ok := replacer["environment"].(map[string]any)
+		if !ok || envObj["variableName"] != "BEARER_SECRET" {
+			t.Fatalf("replacer = %#v, want environment.variableName=BEARER_SECRET", replacer)
+		}
+	})
+
+	t.Run("test_tamper_rule emits environment variableName", func(t *testing.T) {
+		env := testutil.NewMCPTestEnv(t, func(s *mcp.Server, c *caido.Client) {
+			tools.RegisterTestTamperRuleTool(s, c)
+		})
+		env.Mock.ValidateAgainstSchema()
+		encoded := base64.StdEncoding.EncodeToString([]byte("GET / HTTP/1.1\r\nAuthorization: secret\r\n\r\n"))
+		env.Mock.On("TestTamperRule", map[string]any{
+			"testTamperRule": map[string]any{
+				"error": nil,
+				"raw":   encoded,
+			},
+		})
+
+		res := env.CallTool(t, "caido_test_tamper_rule", map[string]any{
+			"raw":     "GET / HTTP/1.1\r\nAuthorization: old\r\n\r\n",
+			"section": "requestHeader",
+			"operation": map[string]any{
+				"kind":    "updateValue",
+				"name":    "Authorization",
+				"env_var": "BEARER_SECRET",
+			},
+		})
+		if res.IsError {
+			t.Fatalf("unexpected error: %v", res.Content)
+		}
+
+		vars := env.Mock.LastVariables("TestTamperRule")
+		inputMap, _ := vars["input"].(map[string]any)
+		sectionMap, _ := inputMap["section"].(map[string]any)
+		hdr, _ := sectionMap["requestHeader"].(map[string]any)
+		opMap, _ := hdr["operation"].(map[string]any)
+		updateBody, _ := opMap["update"].(map[string]any)
+		replacer, _ := updateBody["replacer"].(map[string]any)
+		envObj, ok := replacer["environment"].(map[string]any)
+		if !ok || envObj["variableName"] != "BEARER_SECRET" {
+			t.Fatalf("replacer = %#v, want environment.variableName=BEARER_SECRET", replacer)
+		}
+	})
+
+	t.Run("rejects env_var combined with other replacers or on remove", func(t *testing.T) {
+		cases := []struct {
+			name string
+			op   map[string]any
+		}{
+			{
+				name: "env_var with value",
+				op: map[string]any{
+					"kind": "updateValue", "name": "X-A", "value": "x", "env_var": "SECRET",
+				},
+			},
+			{
+				name: "env_var with workflow_id",
+				op: map[string]any{
+					"kind": "add", "name": "X-A", "workflow_id": "wf-1", "env_var": "SECRET",
+				},
+			},
+			{
+				name: "env_var with value and workflow_id",
+				op: map[string]any{
+					"kind": "updateRaw", "match": "foo", "value": "x", "workflow_id": "wf-1", "env_var": "SECRET",
+				},
+			},
+			{
+				name: "env_var on remove",
+				op: map[string]any{
+					"kind": "remove", "name": "X-A", "env_var": "SECRET",
+				},
+			},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				env := testutil.NewMCPTestEnv(t, func(s *mcp.Server, c *caido.Client) {
+					tools.RegisterCreateTamperRuleTool(s, c)
+				})
+				res := env.CallTool(t, "caido_create_tamper_rule", map[string]any{
+					"collection_id": "col-1",
+					"name":          "Conflict",
+					"section":       "requestHeader",
+					"operation":     tc.op,
+				})
+				if !res.IsError {
+					t.Fatalf("expected error for %s, got success", tc.name)
+				}
+			})
+		}
+	})
 }

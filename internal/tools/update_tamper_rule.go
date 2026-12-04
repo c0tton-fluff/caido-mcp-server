@@ -164,7 +164,7 @@ func RegisterUpdateTamperRuleTool(
 		Description: `Update an existing Match & Replace ` +
 			`(tamper) rule. Params: id (required), ` +
 			`name (required), section (required), ` +
-			`operation (mode + params), condition (HTTPQL filter), ` +
+			`operation (mode + params; use env_var for Caido env var replacement), condition (HTTPQL filter), ` +
 			`sources (traffic sources). ` +
 			tamperSectionDoc() + `. ` +
 			`Legacy match/replace still work and mean updateRaw. ` +

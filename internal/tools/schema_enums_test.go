@@ -81,6 +81,7 @@ func TestSchemaEnumsAdvertised(t *testing.T) {
 		{"caido_get_replay_entry", "bodyEncoding", []string{"auto", "text", "base64"}},
 		{"caido_oob_list", "protocol", protocols},
 		{"caido_oob_wait", "protocol", protocols},
+		{"caido_highlight", "kind", []string{"request", "ws_stream", "ws_message"}},
 	}
 	for _, c := range cases {
 		schema := advertisedSchema(t, c.tool)

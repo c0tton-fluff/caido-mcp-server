@@ -50,7 +50,8 @@ func toolNames(list []*mcp.Tool) []string {
 func TestToolsetSelection(t *testing.T) {
 	history := []string{
 		"caido_convert_body", "caido_diff_responses", "caido_get_request",
-		"caido_get_sitemap", "caido_list_requests", "caido_wait_for_request",
+		"caido_get_sitemap", "caido_highlight", "caido_list_requests",
+		"caido_wait_for_request",
 	}
 	findings := []string{
 		"caido_create_finding", "caido_delete_findings", "caido_export_findings",
@@ -169,8 +170,8 @@ func TestToolsetsCombineWithRestrictions(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(list) != 6 || reported != 6 {
-			t.Fatalf("listed %d, reported %d, want 6", len(list), reported)
+		if len(list) != 7 || reported != 7 {
+			t.Fatalf("listed %d, reported %d, want 7", len(list), reported)
 		}
 	})
 }

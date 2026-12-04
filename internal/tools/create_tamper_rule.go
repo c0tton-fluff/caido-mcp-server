@@ -170,7 +170,7 @@ func RegisterCreateTamperRuleTool(
 		Title: "Create Tamper Rule",
 		Description: `Create a Match & Replace (tamper) rule. ` +
 			`Params: collection_id (required), name (required), ` +
-			`section (required), operation (mode + params), ` +
+			`section (required), operation (mode + params; use env_var for Caido env var replacement), ` +
 			`condition (HTTPQL filter), sources (traffic sources). ` +
 			`Prefer operation.kind=updateValue/add/remove with a header ` +
 			`or query param name over hand-written regex. ` +

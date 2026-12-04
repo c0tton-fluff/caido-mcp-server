@@ -92,17 +92,28 @@ func oobWaitHandler(
 		}
 
 		if input.Since > 0 {
-			conn, err := fetchOOBInteractionsPage(waitCtx, client, "", oobListPageSize)
-			if err != nil {
-				if errors.Is(waitCtx.Err(), context.DeadlineExceeded) && ctx.Err() == nil {
-					return nil, OOBWaitOutput{Interactions: matched, TimedOut: true}, nil
+			after := ""
+			for range maxOOBListPages {
+				conn, err := fetchOOBInteractionsPage(waitCtx, client, after, oobListPageSize)
+				if err != nil {
+					if errors.Is(waitCtx.Err(), context.DeadlineExceeded) && ctx.Err() == nil {
+						return nil, OOBWaitOutput{Interactions: matched, TimedOut: true}, nil
+					}
+					return nil, OOBWaitOutput{}, err
 				}
-				return nil, OOBWaitOutput{}, err
-			}
-			for _, edge := range conn.Edges {
-				if addNode(edge.Node) {
-					return nil, OOBWaitOutput{Interactions: matched, TimedOut: false}, nil
+				for _, edge := range conn.Edges {
+					if addNode(edge.Node) {
+						return nil, OOBWaitOutput{Interactions: matched, TimedOut: false}, nil
+					}
 				}
+				if !conn.PageInfo.HasNextPage || conn.PageInfo.EndCursor == nil || len(conn.Edges) == 0 {
+					break
+				}
+				nextAfter := *conn.PageInfo.EndCursor
+				if nextAfter == "" || nextAfter == after {
+					break
+				}
+				after = nextAfter
 			}
 		}
 

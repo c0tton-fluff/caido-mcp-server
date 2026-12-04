@@ -2,6 +2,7 @@ package tools_test
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -256,6 +257,28 @@ func TestHighlightTool(t *testing.T) {
 					t.Fatalf("expected error for %s, got success", tc.name)
 				}
 			})
+		}
+	})
+}
+
+func TestHighlightRestrictions(t *testing.T) {
+	t.Run("withheld under read-only", func(t *testing.T) {
+		list, _, err := listWith(t, tools.Options{ReadOnly: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if slices.Contains(toolNames(list), "caido_highlight") {
+			t.Fatal("caido_highlight should be withheld under --read-only")
+		}
+	})
+
+	t.Run("kept under enforce-scope", func(t *testing.T) {
+		list, _, err := listWith(t, tools.Options{EnforceScope: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Contains(toolNames(list), "caido_highlight") {
+			t.Fatal("caido_highlight should be kept under --enforce-scope")
 		}
 	})
 }

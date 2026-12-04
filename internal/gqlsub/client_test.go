@@ -383,3 +383,62 @@ func TestSubscribeValidation(t *testing.T) {
 		t.Errorf("unexpected variables key in %s", b)
 	}
 }
+
+func TestSubscribeIgnoresOtherSubscriptionIDs(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn := upgradeWS(t, w, r)
+		if conn == nil {
+			return
+		}
+		defer func() { _ = conn.Close() }()
+
+		var m map[string]any
+		if err := conn.ReadJSON(&m); err != nil {
+			t.Errorf("read init: %v", err)
+			return
+		}
+		if err := conn.WriteJSON(map[string]any{"type": "connection_ack"}); err != nil {
+			t.Errorf("write ack: %v", err)
+			return
+		}
+		if err := conn.ReadJSON(&m); err != nil {
+			t.Errorf("read subscribe: %v", err)
+			return
+		}
+
+		frames := []map[string]any{
+			{"id": "2", "type": "next", "payload": map[string]any{"data": map[string]any{"ignored": true}}},
+			{"id": "2", "type": "error", "payload": []map[string]string{{"message": "other sub failed"}}},
+			{"id": "2", "type": "complete"},
+			{"id": "1", "type": "next", "payload": map[string]any{"data": map[string]any{"ok": true}}},
+			{"id": "1", "type": "complete"},
+		}
+		for _, frame := range frames {
+			if err := conn.WriteJSON(frame); err != nil {
+				t.Errorf("write frame %v: %v", frame["type"], err)
+				return
+			}
+		}
+	}))
+	defer srv.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	sub, err := Subscribe(ctx, srv.URL, "", Request{Query: "subscription { ok }"})
+	if err != nil {
+		t.Fatalf("Subscribe: %v", err)
+	}
+	defer sub.Close()
+
+	var payloads []string
+	for ev := range sub.Events() {
+		if ev.Err != nil {
+			t.Fatalf("unexpected event err: %v", ev.Err)
+		}
+		payloads = append(payloads, string(ev.Data))
+	}
+	if len(payloads) != 1 || payloads[0] != `{"ok":true}` {
+		t.Fatalf("payloads = %v, want [{\"ok\":true}]", payloads)
+	}
+}

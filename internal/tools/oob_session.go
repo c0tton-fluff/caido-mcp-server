@@ -17,6 +17,7 @@ import (
 const (
 	maxOOBTags         = 20
 	maxSanitizedTagLen = 58 // leaves "-<4hex>" within 63-byte DNS label limit
+	oobSinceSkewMargin = 2 * time.Second
 )
 
 const getOOBSessionQuery = `query GetOOBSession {
@@ -213,8 +214,9 @@ func oobSessionHandler(
 		return nil, OOBSessionOutput{
 			Hostname:  session.Hostname,
 			CreatedAt: time.UnixMilli(session.CreatedAt).UTC().Format(time.RFC3339),
-			Since:     time.Now().UnixMilli(),
-			Canaries:  canaries,
+			// Subtract a clock-skew buffer between MCP host and Caido/OOB server.
+			Since:    time.Now().Add(-oobSinceSkewMargin).UnixMilli(),
+			Canaries: canaries,
 		}, nil
 	}
 }

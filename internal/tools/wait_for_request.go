@@ -200,7 +200,8 @@ func RegisterWaitForRequestToolWith(
 		Name:  "caido_wait_for_request",
 		Title: "Wait for Request",
 		Description: "Wait in real time for matching captured HTTP requests via GraphQL subscription (optional httpql/scopeId). " +
-			"Sensitive headers are redacted; set includeBody:true to return bodies.",
+			"Fires on capture before a response arrives (response/statusCode may be omitted; follow up with caido_get_request on id). " +
+			"Sensitive headers are redacted; set includeBody:true for bodies.",
 		InputSchema: schemaFor[WaitForRequestInput](func(s *jsonschema.Schema) {
 			if p := prop(s, "httpql"); p != nil {
 				p.MaxLength = intPtr(10000)

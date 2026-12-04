@@ -2,10 +2,8 @@ package tools
 
 import (
 	"context"
-	"fmt"
 	"strings"
 
-	gql "github.com/Khan/genqlient/graphql"
 	caido "github.com/caido-community/sdk-go"
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -19,7 +17,7 @@ const (
 // OOBListInput is the input for caido_oob_list.
 type OOBListInput struct {
 	Limit     int    `json:"limit,omitempty" jsonschema:"Max interactions to return (default 20, max 100)"`
-	After     string `json:"after,omitempty" jsonschema:"Pagination cursor from nextCursor"`
+	After     string `json:"after,omitempty" jsonschema:"Pagination cursor from nextCursor (pages newest-first)"`
 	Protocol  string `json:"protocol,omitempty" jsonschema:"Filter by protocol: DNS, FTP, HTTP, HTTPS, LDAP, RESPONDER, SMB, SMTP"`
 	Tag       string `json:"tag,omitempty" jsonschema:"Filter by case-insensitive substring match on fullId"`
 	BodyLimit int    `json:"bodyLimit,omitempty" jsonschema:"Max bytes for rawRequest/rawResponse (default 2000, max 65536)"`
@@ -31,26 +29,6 @@ type OOBListOutput struct {
 	HasMore      bool                    `json:"hasMore"`
 	NextCursor   string                  `json:"nextCursor,omitempty"`
 	TotalCount   int                     `json:"totalCount"`
-}
-
-func fetchOOBInteractionsPage(
-	ctx context.Context, client *caido.Client, after string, first int,
-) (oobInteractionConnection, error) {
-	vars := map[string]any{"first": first}
-	if after != "" {
-		vars["after"] = after
-	}
-	var data struct {
-		OOBInteractions oobInteractionConnection `json:"oobInteractions"`
-	}
-	if err := client.GraphQL.MakeRequest(ctx, &gql.Request{
-		OpName:    "ListOOBInteractions",
-		Query:     listOOBInteractionsQuery,
-		Variables: vars,
-	}, &gql.Response{Data: &data}); err != nil {
-		return oobInteractionConnection{}, fmt.Errorf("list OOB interactions: %w", err)
-	}
-	return data.OOBInteractions, nil
 }
 
 func oobListHandler(
@@ -72,31 +50,32 @@ func oobListHandler(
 			Interactions: make([]OOBInteractionSummary, 0),
 		}
 
-		// Unfiltered path reads a single page sized to limit.
+		// Unfiltered path reads a single backward page sized to limit and
+		// reverses edges so index 0 is newest.
 		if input.Protocol == "" && tag == "" {
-			conn, err := fetchOOBInteractionsPage(ctx, client, input.After, limit)
+			conn, err := fetchOOBInteractionsPageBack(ctx, client, input.After, limit)
 			if err != nil {
 				return nil, OOBListOutput{}, err
 			}
 			output.TotalCount = conn.Count.Value
-			for _, edge := range conn.Edges {
+			for i := len(conn.Edges) - 1; i >= 0; i-- {
 				output.Interactions = append(
 					output.Interactions,
-					formatOOBInteraction(edge.Node, bodyLimit),
+					formatOOBInteraction(conn.Edges[i].Node, bodyLimit),
 				)
 			}
 			output.HasMore, output.NextCursor = pageCursor(
-				conn.PageInfo.HasNextPage, conn.PageInfo.EndCursor,
+				conn.PageInfo.HasPreviousPage, conn.PageInfo.StartCursor,
 			)
 			return nil, output, nil
 		}
 
-		// Filtered path pages upstream up to maxOOBListPages until limit matches
-		// are collected, matching list_ws_streams.
-		after := input.After
+		// Filtered path pages backward up to maxOOBListPages until limit matches
+		// are collected, returning newest matches first.
+		before := input.After
 		lastCursor := input.After
 		for range maxOOBListPages {
-			conn, err := fetchOOBInteractionsPage(ctx, client, after, oobListPageSize)
+			conn, err := fetchOOBInteractionsPageBack(ctx, client, before, oobListPageSize)
 			if err != nil {
 				return nil, OOBListOutput{}, err
 			}
@@ -104,7 +83,8 @@ func oobListHandler(
 			if len(conn.Edges) == 0 {
 				return nil, output, nil
 			}
-			for _, edge := range conn.Edges {
+			for i := len(conn.Edges) - 1; i >= 0; i-- {
+				edge := conn.Edges[i]
 				if matchesOOBFilter(edge.Node, input.Protocol, tag) {
 					if len(output.Interactions) == limit {
 						output.HasMore = true
@@ -118,11 +98,15 @@ func oobListHandler(
 				}
 				lastCursor = edge.Cursor
 			}
-			if !conn.PageInfo.HasNextPage || conn.PageInfo.EndCursor == nil {
+			if !conn.PageInfo.HasPreviousPage || conn.PageInfo.StartCursor == nil {
 				return nil, output, nil
 			}
-			after = *conn.PageInfo.EndCursor
-			lastCursor = after
+			nextBefore := *conn.PageInfo.StartCursor
+			if nextBefore == "" || nextBefore == before {
+				return nil, output, nil
+			}
+			before = nextBefore
+			lastCursor = before
 			if len(output.Interactions) == limit {
 				output.HasMore = true
 				output.NextCursor = lastCursor

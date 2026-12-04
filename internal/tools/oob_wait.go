@@ -70,7 +70,7 @@ func oobWaitHandler(
 			Query:  createdOOBInteractionSubscription,
 		})
 		if err != nil {
-			return nil, OOBWaitOutput{}, fmt.Errorf("subscribe createdOOBInteraction: %w", err)
+			return nil, OOBWaitOutput{}, wrapOOBError("subscribe createdOOBInteraction", err)
 		}
 		defer sub.Close()
 
@@ -92,28 +92,34 @@ func oobWaitHandler(
 		}
 
 		if input.Since > 0 {
-			after := ""
+			before := ""
 			for range maxOOBListPages {
-				conn, err := fetchOOBInteractionsPage(waitCtx, client, after, oobListPageSize)
+				conn, err := fetchOOBInteractionsPageBack(waitCtx, client, before, oobListPageSize)
 				if err != nil {
 					if errors.Is(waitCtx.Err(), context.DeadlineExceeded) && ctx.Err() == nil {
 						return nil, OOBWaitOutput{Interactions: matched, TimedOut: true}, nil
 					}
 					return nil, OOBWaitOutput{}, err
 				}
-				for _, edge := range conn.Edges {
+				reachedOlder := false
+				for i := len(conn.Edges) - 1; i >= 0; i-- {
+					edge := conn.Edges[i]
+					if edge.Node.Timestamp < input.Since {
+						reachedOlder = true
+						break
+					}
 					if addNode(edge.Node) {
 						return nil, OOBWaitOutput{Interactions: matched, TimedOut: false}, nil
 					}
 				}
-				if !conn.PageInfo.HasNextPage || conn.PageInfo.EndCursor == nil || len(conn.Edges) == 0 {
+				if reachedOlder || !conn.PageInfo.HasPreviousPage || conn.PageInfo.StartCursor == nil || len(conn.Edges) == 0 {
 					break
 				}
-				nextAfter := *conn.PageInfo.EndCursor
-				if nextAfter == "" || nextAfter == after {
+				nextBefore := *conn.PageInfo.StartCursor
+				if nextBefore == "" || nextBefore == before {
 					break
 				}
-				after = nextAfter
+				before = nextBefore
 			}
 		}
 
@@ -132,7 +138,7 @@ func oobWaitHandler(
 			return addNode(payload.CreatedOOBInteraction.InteractionEdge.Node), nil
 		})
 		if err != nil {
-			return nil, OOBWaitOutput{}, err
+			return nil, OOBWaitOutput{}, wrapOOBError("wait for OOB interactions", err)
 		}
 		return nil, OOBWaitOutput{Interactions: matched, TimedOut: timedOut}, nil
 	}

@@ -87,6 +87,7 @@ func TestListTamperRulesTool(t *testing.T) {
 			env := testutil.NewMCPTestEnv(t, func(s *mcp.Server, c *caido.Client) {
 				tools.RegisterListTamperRulesTool(s, c)
 			})
+			env.Mock.ValidateAgainstSchema()
 			tt.setup(env.Mock)
 
 			result := env.CallTool(t, "caido_list_tamper_rules", map[string]any{})
@@ -140,6 +141,68 @@ func TestListTamperRulesTool(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("handles TamperReplacerEnvironment and unknown section typename cleanly", func(t *testing.T) {
+		env := testutil.NewMCPTestEnv(t, func(s *mcp.Server, c *caido.Client) {
+			tools.RegisterListTamperRulesTool(s, c)
+		})
+		env.Mock.ValidateAgainstSchema()
+		env.Mock.On("ListTamperRuleCollections", map[string]any{
+			"tamperRuleCollections": []map[string]any{
+				{
+					"id":   "col-env",
+					"name": "Env Rules",
+					"rules": []map[string]any{
+						{
+							"id":      "rule-env",
+							"name":    "Inject Bearer",
+							"sources": []string{"REPLAY"},
+							"enable":  map[string]any{"rank": "a0"},
+							"section": map[string]any{
+								"__typename": "TamperSectionRequestHeader",
+								"operation": map[string]any{
+									"__typename": "TamperOperationHeaderUpdate",
+									"matcher":    map[string]any{"name": "Authorization"},
+									"replacer": map[string]any{
+										"__typename":   "TamperReplacerEnvironment",
+										"variableName": "BEARER_SECRET",
+									},
+								},
+							},
+							"condition": nil,
+						},
+						{
+							"id":      "rule-future",
+							"name":    "Future Section",
+							"sources": []string{},
+							"enable":  nil,
+							"section": map[string]any{
+								"__typename": "TamperSectionFutureUnknown",
+							},
+							"condition": nil,
+						},
+					},
+				},
+			},
+		})
+
+		result := env.CallTool(t, "caido_list_tamper_rules", map[string]any{})
+		if result.IsError {
+			t.Fatalf("unexpected error: %s", contentText(result))
+		}
+		out := testutil.UnmarshalToolResult[tools.ListTamperRulesOutput](t, result)
+		if len(out.Collections) != 1 || len(out.Collections[0].Rules) != 2 {
+			t.Fatalf("unexpected output: %+v", out)
+		}
+		r0 := out.Collections[0].Rules[0]
+		if r0.Section != "requestHeader" || !r0.Enabled {
+			t.Fatalf("rule[0] = %+v, want section=requestHeader enabled=true", r0)
+		}
+		r1 := out.Collections[0].Rules[1]
+		if r1.Section != "" || r1.Enabled {
+			t.Fatalf("rule[1] = %+v, want section=\"\" enabled=false", r1)
+		}
+	})
 }
 
 func TestCreateTamperRuleTool(t *testing.T) {
@@ -585,11 +648,208 @@ func TestTamperEnvVarReplacer(t *testing.T) {
 		}
 	})
 
-	t.Run("test_tamper_rule emits environment variableName", func(t *testing.T) {
+	t.Run("test_tamper_rule redacts SECRET env_var in header by default", func(t *testing.T) {
+		t.Setenv("CAIDO_ALLOW_SENSITIVE_HEADERS", "")
 		env := testutil.NewMCPTestEnv(t, func(s *mcp.Server, c *caido.Client) {
 			tools.RegisterTestTamperRuleTool(s, c)
 		})
 		env.Mock.ValidateAgainstSchema()
+		env.Mock.On("ResolveTamperEnvVar", map[string]any{
+			"environmentContext": map[string]any{
+				"selected": map[string]any{
+					"variables": []map[string]any{
+						{"name": "BEARER_SECRET", "kind": "SECRET"},
+					},
+				},
+				"global": nil,
+			},
+		})
+		encoded := base64.StdEncoding.EncodeToString([]byte("GET / HTTP/1.1\r\nAuthorization: [REDACTED:BEARER_SECRET]\r\n\r\n"))
+		env.Mock.On("TestTamperRule", map[string]any{
+			"testTamperRule": map[string]any{
+				"error": nil,
+				"raw":   encoded,
+			},
+		})
+
+		res := env.CallTool(t, "caido_test_tamper_rule", map[string]any{
+			"raw":     "GET / HTTP/1.1\r\nAuthorization: old\r\n\r\n",
+			"section": "requestHeader",
+			"operation": map[string]any{
+				"kind":    "updateValue",
+				"name":    "Authorization",
+				"env_var": "BEARER_SECRET",
+			},
+		})
+		if res.IsError {
+			t.Fatalf("unexpected error: %s", contentText(res))
+		}
+		if env.Mock.Calls("ResolveTamperEnvVar") != 1 {
+			t.Fatalf("ResolveTamperEnvVar calls = %d, want 1", env.Mock.Calls("ResolveTamperEnvVar"))
+		}
+
+		vars := env.Mock.LastVariables("TestTamperRule")
+		inputMap, _ := vars["input"].(map[string]any)
+		sectionMap, _ := inputMap["section"].(map[string]any)
+		hdr, _ := sectionMap["requestHeader"].(map[string]any)
+		opMap, _ := hdr["operation"].(map[string]any)
+		updateBody, _ := opMap["update"].(map[string]any)
+		replacer, _ := updateBody["replacer"].(map[string]any)
+		if _, hasEnv := replacer["environment"]; hasEnv {
+			t.Fatalf("SECRET env_var must not send environment replacer, got %#v", replacer)
+		}
+		termObj, ok := replacer["term"].(map[string]any)
+		if !ok || termObj["term"] != "[REDACTED:BEARER_SECRET]" {
+			t.Fatalf("replacer = %#v, want term=[REDACTED:BEARER_SECRET]", replacer)
+		}
+
+		out := testutil.UnmarshalToolResult[tools.TestTamperRuleOutput](t, res)
+		if !out.Changed {
+			t.Fatal("expected changed=true")
+		}
+		if !strings.Contains(out.Raw, "Authorization: [REDACTED]") {
+			t.Fatalf("expected redacted Authorization header, got %q", out.Raw)
+		}
+	})
+
+	t.Run("test_tamper_rule redacts SECRET env_var in requestBody by default", func(t *testing.T) {
+		t.Setenv("CAIDO_ALLOW_SENSITIVE_HEADERS", "")
+		env := testutil.NewMCPTestEnv(t, func(s *mcp.Server, c *caido.Client) {
+			tools.RegisterTestTamperRuleTool(s, c)
+		})
+		env.Mock.ValidateAgainstSchema()
+		env.Mock.On("ResolveTamperEnvVar", map[string]any{
+			"environmentContext": map[string]any{
+				"selected": map[string]any{
+					"variables": []map[string]any{
+						{"name": "BODY_SECRET", "kind": "SECRET"},
+					},
+				},
+				"global": nil,
+			},
+		})
+		encoded := base64.StdEncoding.EncodeToString([]byte("POST / HTTP/1.1\r\nHost: a.com\r\n\r\ntoken=[REDACTED:BODY_SECRET]"))
+		env.Mock.On("TestTamperRule", map[string]any{
+			"testTamperRule": map[string]any{
+				"error": nil,
+				"raw":   encoded,
+			},
+		})
+
+		res := env.CallTool(t, "caido_test_tamper_rule", map[string]any{
+			"raw":     "POST / HTTP/1.1\r\nHost: a.com\r\n\r\ntoken=PLACEHOLDER",
+			"section": "requestBody",
+			"operation": map[string]any{
+				"kind":    "updateRaw",
+				"match":   "PLACEHOLDER",
+				"env_var": "BODY_SECRET",
+			},
+		})
+		if res.IsError {
+			t.Fatalf("unexpected error: %s", contentText(res))
+		}
+
+		vars := env.Mock.LastVariables("TestTamperRule")
+		inputMap, _ := vars["input"].(map[string]any)
+		sectionMap, _ := inputMap["section"].(map[string]any)
+		bodySec, _ := sectionMap["requestBody"].(map[string]any)
+		opMap, _ := bodySec["operation"].(map[string]any)
+		rawBody, _ := opMap["raw"].(map[string]any)
+		replacer, _ := rawBody["replacer"].(map[string]any)
+		if _, hasEnv := replacer["environment"]; hasEnv {
+			t.Fatalf("SECRET env_var must not send environment replacer, got %#v", replacer)
+		}
+		termObj, ok := replacer["term"].(map[string]any)
+		if !ok || termObj["term"] != "[REDACTED:BODY_SECRET]" {
+			t.Fatalf("replacer = %#v, want term=[REDACTED:BODY_SECRET]", replacer)
+		}
+
+		out := testutil.UnmarshalToolResult[tools.TestTamperRuleOutput](t, res)
+		if !out.Changed {
+			t.Fatal("expected changed=true")
+		}
+		if !strings.Contains(out.Raw, "token=[REDACTED:BODY_SECRET]") {
+			t.Fatalf("expected body to show [REDACTED:BODY_SECRET], got %q", out.Raw)
+		}
+	})
+
+	t.Run("test_tamper_rule sends environment for PLAIN env_var and still redacts raw headers", func(t *testing.T) {
+		t.Setenv("CAIDO_ALLOW_SENSITIVE_HEADERS", "")
+		env := testutil.NewMCPTestEnv(t, func(s *mcp.Server, c *caido.Client) {
+			tools.RegisterTestTamperRuleTool(s, c)
+		})
+		env.Mock.ValidateAgainstSchema()
+		env.Mock.On("ResolveTamperEnvVar", map[string]any{
+			"environmentContext": map[string]any{
+				"selected": nil,
+				"global": map[string]any{
+					"variables": []map[string]any{
+						{"name": "PLAIN_VAL", "kind": "PLAIN"},
+					},
+				},
+			},
+		})
+		encoded := base64.StdEncoding.EncodeToString([]byte("GET / HTTP/1.1\r\nAuthorization: Bearer topsecret\r\nX-Tag: plain-ok\r\n\r\n"))
+		env.Mock.On("TestTamperRule", map[string]any{
+			"testTamperRule": map[string]any{
+				"error": nil,
+				"raw":   encoded,
+			},
+		})
+
+		res := env.CallTool(t, "caido_test_tamper_rule", map[string]any{
+			"raw":     "GET / HTTP/1.1\r\nAuthorization: Bearer topsecret\r\nX-Tag: old\r\n\r\n",
+			"section": "requestHeader",
+			"operation": map[string]any{
+				"kind":    "updateValue",
+				"name":    "X-Tag",
+				"env_var": "PLAIN_VAL",
+			},
+		})
+		if res.IsError {
+			t.Fatalf("unexpected error: %s", contentText(res))
+		}
+
+		vars := env.Mock.LastVariables("TestTamperRule")
+		inputMap, _ := vars["input"].(map[string]any)
+		sectionMap, _ := inputMap["section"].(map[string]any)
+		hdr, _ := sectionMap["requestHeader"].(map[string]any)
+		opMap, _ := hdr["operation"].(map[string]any)
+		updateBody, _ := opMap["update"].(map[string]any)
+		replacer, _ := updateBody["replacer"].(map[string]any)
+		envObj, ok := replacer["environment"].(map[string]any)
+		if !ok || envObj["variableName"] != "PLAIN_VAL" {
+			t.Fatalf("replacer = %#v, want environment.variableName=PLAIN_VAL", replacer)
+		}
+
+		out := testutil.UnmarshalToolResult[tools.TestTamperRuleOutput](t, res)
+		if !out.Changed {
+			t.Fatal("expected changed=true")
+		}
+		if strings.Contains(out.Raw, "topsecret") || !strings.Contains(out.Raw, "Authorization: [REDACTED]") {
+			t.Fatalf("expected Authorization header redacted, got %q", out.Raw)
+		}
+		if !strings.Contains(out.Raw, "X-Tag: plain-ok") {
+			t.Fatalf("expected X-Tag preserved, got %q", out.Raw)
+		}
+	})
+
+	t.Run("test_tamper_rule allows SECRET env_var and unredacted raw when CAIDO_ALLOW_SENSITIVE_HEADERS=true", func(t *testing.T) {
+		t.Setenv("CAIDO_ALLOW_SENSITIVE_HEADERS", "true")
+		env := testutil.NewMCPTestEnv(t, func(s *mcp.Server, c *caido.Client) {
+			tools.RegisterTestTamperRuleTool(s, c)
+		})
+		env.Mock.ValidateAgainstSchema()
+		env.Mock.On("ResolveTamperEnvVar", map[string]any{
+			"environmentContext": map[string]any{
+				"selected": map[string]any{
+					"variables": []map[string]any{
+						{"name": "BEARER_SECRET", "kind": "SECRET"},
+					},
+				},
+				"global": nil,
+			},
+		})
 		encoded := base64.StdEncoding.EncodeToString([]byte("GET / HTTP/1.1\r\nAuthorization: secret\r\n\r\n"))
 		env.Mock.On("TestTamperRule", map[string]any{
 			"testTamperRule": map[string]any{
@@ -608,7 +868,7 @@ func TestTamperEnvVarReplacer(t *testing.T) {
 			},
 		})
 		if res.IsError {
-			t.Fatalf("unexpected error: %v", res.Content)
+			t.Fatalf("unexpected error: %s", contentText(res))
 		}
 
 		vars := env.Mock.LastVariables("TestTamperRule")
@@ -621,6 +881,116 @@ func TestTamperEnvVarReplacer(t *testing.T) {
 		envObj, ok := replacer["environment"].(map[string]any)
 		if !ok || envObj["variableName"] != "BEARER_SECRET" {
 			t.Fatalf("replacer = %#v, want environment.variableName=BEARER_SECRET", replacer)
+		}
+
+		out := testutil.UnmarshalToolResult[tools.TestTamperRuleOutput](t, res)
+		if !out.Changed || !strings.Contains(out.Raw, "Authorization: secret") {
+			t.Fatalf("expected changed=true and unredacted Authorization, got %+v", out)
+		}
+	})
+
+	t.Run("test_tamper_rule rejects unknown env_var without calling TestTamperRule", func(t *testing.T) {
+		t.Setenv("CAIDO_ALLOW_SENSITIVE_HEADERS", "")
+		env := testutil.NewMCPTestEnv(t, func(s *mcp.Server, c *caido.Client) {
+			tools.RegisterTestTamperRuleTool(s, c)
+		})
+		env.Mock.ValidateAgainstSchema()
+		env.Mock.On("ResolveTamperEnvVar", map[string]any{
+			"environmentContext": map[string]any{
+				"selected": map[string]any{
+					"variables": []map[string]any{
+						{"name": "OTHER_VAR", "kind": "PLAIN"},
+					},
+				},
+				"global": map[string]any{
+					"variables": []map[string]any{},
+				},
+			},
+		})
+
+		res := env.CallTool(t, "caido_test_tamper_rule", map[string]any{
+			"raw":     "GET / HTTP/1.1\r\nHost: a.com\r\n\r\n",
+			"section": "requestHeader",
+			"operation": map[string]any{
+				"kind":    "add",
+				"name":    "X-Auth",
+				"env_var": "TYPO_VAR",
+			},
+		})
+		if !res.IsError {
+			t.Fatal("expected error for unknown env_var")
+		}
+		if !strings.Contains(contentText(res), "not found in active or global Caido environment") {
+			t.Fatalf("unexpected error text: %s", contentText(res))
+		}
+		if env.Mock.Calls("TestTamperRule") != 0 {
+			t.Fatalf("TestTamperRule must not be called, got %d calls", env.Mock.Calls("TestTamperRule"))
+		}
+	})
+
+	t.Run("test_tamper_rule fails closed when ResolveTamperEnvVar errors", func(t *testing.T) {
+		t.Setenv("CAIDO_ALLOW_SENSITIVE_HEADERS", "")
+		env := testutil.NewMCPTestEnv(t, func(s *mcp.Server, c *caido.Client) {
+			tools.RegisterTestTamperRuleTool(s, c)
+		})
+		env.Mock.ValidateAgainstSchema()
+		// No ResolveTamperEnvVar mock registered -> GraphQL error.
+		res := env.CallTool(t, "caido_test_tamper_rule", map[string]any{
+			"raw":     "GET / HTTP/1.1\r\nHost: a.com\r\n\r\n",
+			"section": "requestHeader",
+			"operation": map[string]any{
+				"kind":    "add",
+				"name":    "X-Auth",
+				"env_var": "BEARER_SECRET",
+			},
+		})
+		if !res.IsError {
+			t.Fatal("expected error when ResolveTamperEnvVar fails")
+		}
+		if env.Mock.Calls("TestTamperRule") != 0 {
+			t.Fatalf("TestTamperRule must not be called, got %d calls", env.Mock.Calls("TestTamperRule"))
+		}
+	})
+
+	t.Run("test_tamper_rule redacts Authorization and Cookie in non-env_var responses by default", func(t *testing.T) {
+		t.Setenv("CAIDO_ALLOW_SENSITIVE_HEADERS", "")
+		env := testutil.NewMCPTestEnv(t, func(s *mcp.Server, c *caido.Client) {
+			tools.RegisterTestTamperRuleTool(s, c)
+		})
+		env.Mock.ValidateAgainstSchema()
+		rawIn := "GET / HTTP/1.1\r\nHost: a.com\r\nAuthorization: Bearer topsecret\r\nCookie: sid=abc\r\nX-ID: 1\r\n\r\n"
+		rawOut := "GET / HTTP/1.1\r\nHost: a.com\r\nAuthorization: Bearer topsecret\r\nCookie: sid=abc\r\nX-ID: 2\r\n\r\n"
+		env.Mock.On("TestTamperRule", map[string]any{
+			"testTamperRule": map[string]any{
+				"error": nil,
+				"raw":   base64.StdEncoding.EncodeToString([]byte(rawOut)),
+			},
+		})
+
+		res := env.CallTool(t, "caido_test_tamper_rule", map[string]any{
+			"raw":     rawIn,
+			"section": "requestHeader",
+			"operation": map[string]any{
+				"kind":  "updateValue",
+				"name":  "X-ID",
+				"value": "2",
+			},
+		})
+		if res.IsError {
+			t.Fatalf("unexpected error: %s", contentText(res))
+		}
+		out := testutil.UnmarshalToolResult[tools.TestTamperRuleOutput](t, res)
+		if !out.Changed {
+			t.Fatal("expected changed=true")
+		}
+		if strings.Contains(out.Raw, "topsecret") || strings.Contains(out.Raw, "sid=abc") {
+			t.Fatalf("sensitive headers leaked: %q", out.Raw)
+		}
+		if !strings.Contains(out.Raw, "Authorization: [REDACTED]") || !strings.Contains(out.Raw, "Cookie: [REDACTED]") {
+			t.Fatalf("missing [REDACTED] markers: %q", out.Raw)
+		}
+		if !strings.Contains(out.Raw, "X-ID: 2") {
+			t.Fatalf("expected X-ID: 2 preserved, got %q", out.Raw)
 		}
 	})
 

@@ -9,9 +9,11 @@ import (
 	"strings"
 	"time"
 
+	gql "github.com/Khan/genqlient/graphql"
 	"github.com/c0tton-fluff/caido-mcp-server/v4/internal/auth"
 	"github.com/c0tton-fluff/caido-mcp-server/v4/internal/gqlsub"
 	"github.com/c0tton-fluff/caido-mcp-server/v4/internal/httputil"
+	caido "github.com/caido-community/sdk-go"
 )
 
 const (
@@ -42,8 +44,8 @@ const oobInteractionFields = `
   }
 `
 
-const listOOBInteractionsQuery = `query ListOOBInteractions($after: String, $first: Int) {
-  oobInteractions(after: $after, first: $first) {
+const listOOBInteractionsQuery = `query ListOOBInteractions($after: String, $before: String, $first: Int, $last: Int) {
+  oobInteractions(after: $after, before: $before, first: $first, last: $last) {
     count {
       value
     }
@@ -53,6 +55,8 @@ const listOOBInteractionsQuery = `query ListOOBInteractions($after: String, $fir
     }
     pageInfo {
       hasNextPage
+      hasPreviousPage
+      startCursor
       endCursor
     }
   }
@@ -114,9 +118,41 @@ type oobInteractionConnection struct {
 	} `json:"count"`
 	Edges    []oobInteractionEdge `json:"edges"`
 	PageInfo struct {
-		HasNextPage bool    `json:"hasNextPage"`
-		EndCursor   *string `json:"endCursor"`
+		HasNextPage     bool    `json:"hasNextPage"`
+		HasPreviousPage bool    `json:"hasPreviousPage"`
+		StartCursor     *string `json:"startCursor"`
+		EndCursor       *string `json:"endCursor"`
 	} `json:"pageInfo"`
+}
+
+func wrapOOBError(op string, err error) error {
+	if err == nil {
+		return nil
+	}
+	if strings.Contains(err.Error(), "Operation error") {
+		return fmt.Errorf("%s: %w (ensure a Caido project is selected via caido_select_project)", op, err)
+	}
+	return fmt.Errorf("%s: %w", op, err)
+}
+
+func fetchOOBInteractionsPageBack(
+	ctx context.Context, client *caido.Client, before string, last int,
+) (oobInteractionConnection, error) {
+	vars := map[string]any{"last": last}
+	if before != "" {
+		vars["before"] = before
+	}
+	var data struct {
+		OOBInteractions oobInteractionConnection `json:"oobInteractions"`
+	}
+	if err := client.GraphQL.MakeRequest(ctx, &gql.Request{
+		OpName:    "ListOOBInteractions",
+		Query:     listOOBInteractionsQuery,
+		Variables: vars,
+	}, &gql.Response{Data: &data}); err != nil {
+		return oobInteractionConnection{}, wrapOOBError("list OOB interactions", err)
+	}
+	return data.OOBInteractions, nil
 }
 
 // OOBInteractionSummary is a compact, redacted representation of one Caido

@@ -2,7 +2,6 @@ package tools
 
 import (
 	"context"
-	"fmt"
 
 	gql "github.com/Khan/genqlient/graphql"
 	caido "github.com/caido-community/sdk-go"
@@ -55,7 +54,7 @@ func oobClearHandler(
 			OpName: "ClearOOBInteractions",
 			Query:  clearOOBInteractionsMutation,
 		}, &gql.Response{Data: &data}); err != nil {
-			return nil, OOBClearOutput{}, fmt.Errorf("clear OOB interactions: %w", err)
+			return nil, OOBClearOutput{}, wrapOOBError("clear OOB interactions", err)
 		}
 		if data.ClearOOBInteractions.Error != nil {
 			return nil, OOBClearOutput{}, data.ClearOOBInteractions.Error.err("clear OOB interactions")

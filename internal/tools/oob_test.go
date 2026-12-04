@@ -331,7 +331,7 @@ func oobNodeFixture(id, fullID, protocol string, ts int64, rawReq string, rawRes
 }
 
 func TestOOBListTool(t *testing.T) {
-	t.Run("redacts HTTP/HTTPS headers and truncates on rune boundary", func(t *testing.T) {
+	t.Run("returns newest-first, redacts HTTP/HTTPS headers, and truncates on rune boundary", func(t *testing.T) {
 		env := newOOBTestEnv(t, tools.Options{})
 		respStr := "HTTP/1.1 200 OK\r\nSet-Cookie: sid=secret\r\n\r\nOK"
 		// Place a 4-byte emoji straddling byte 45 so rune truncation preserves valid UTF-8.
@@ -346,7 +346,12 @@ func TestOOBListTool(t *testing.T) {
 						"queryType":  "A",
 					}),
 				},
-				"pageInfo": map[string]any{"hasNextPage": true, "endCursor": "cur-2"},
+				"pageInfo": map[string]any{
+					"hasNextPage":     false,
+					"hasPreviousPage": true,
+					"startCursor":     "cur-1",
+					"endCursor":       "cur-2",
+				},
 			},
 		})
 
@@ -360,11 +365,31 @@ func TestOOBListTool(t *testing.T) {
 		if res.IsError {
 			t.Fatalf("unexpected error: %s", contentText(res))
 		}
+		vars := env.Mock.LastVariables("ListOOBInteractions")
+		if vars["last"] != float64(20) {
+			t.Fatalf("expected last=20, got %v", vars)
+		}
+		if _, hasFirst := vars["first"]; hasFirst {
+			t.Fatalf("expected backward pagination without first, got %v", vars)
+		}
+
 		out := testutil.UnmarshalToolResult[tools.OOBListOutput](t, res)
-		if out.TotalCount != 2 || !out.HasMore || out.NextCursor != "cur-2" {
+		if out.TotalCount != 2 || !out.HasMore || out.NextCursor != "cur-1" {
 			t.Fatalf("pagination/count mismatch: %+v", out)
 		}
-		httpItem := out.Interactions[0]
+
+		dnsItem := out.Interactions[0]
+		if dnsItem.ID != "2" || dnsItem.DNSQueryType != "A" || dnsItem.MatchedTag != "xxe" {
+			t.Errorf("expected newest DNS item at index 0, got %+v", dnsItem)
+		}
+		if !strings.Contains(dnsItem.RawRequest, "keep-dns") {
+			t.Errorf("DNS rawRequest should not be HTTP-redacted: %s", dnsItem.RawRequest)
+		}
+
+		httpItem := out.Interactions[1]
+		if httpItem.ID != "1" {
+			t.Errorf("expected older HTTP item at index 1, got %+v", httpItem)
+		}
 		if strings.Contains(httpItem.RawRequest, "topsecret") {
 			t.Errorf("Authorization leaked: %s", httpItem.RawRequest)
 		}
@@ -380,14 +405,6 @@ func TestOOBListTool(t *testing.T) {
 		if httpItem.MatchedTag != "ssrf" {
 			t.Errorf("matchedTag = %q, want ssrf", httpItem.MatchedTag)
 		}
-
-		dnsItem := out.Interactions[1]
-		if dnsItem.DNSQueryType != "A" || dnsItem.MatchedTag != "xxe" {
-			t.Errorf("dns metadata/tag mismatch: %+v", dnsItem)
-		}
-		if !strings.Contains(dnsItem.RawRequest, "keep-dns") {
-			t.Errorf("DNS rawRequest should not be HTTP-redacted: %s", dnsItem.RawRequest)
-		}
 	})
 
 	t.Run("CAIDO_ALLOW_SENSITIVE_HEADERS disables OOB HTTP redaction", func(t *testing.T) {
@@ -399,7 +416,12 @@ func TestOOBListTool(t *testing.T) {
 				"edges": []map[string]any{
 					oobNodeFixture("1", "t-1234", "HTTPS", 1700000001000, "GET / HTTP/1.1\r\nAuthorization: Bearer real\r\n\r\n", nil, nil),
 				},
-				"pageInfo": map[string]any{"hasNextPage": false, "endCursor": nil},
+				"pageInfo": map[string]any{
+					"hasNextPage":     false,
+					"hasPreviousPage": false,
+					"startCursor":     nil,
+					"endCursor":       nil,
+				},
 			},
 		})
 		res := env.CallTool(t, "caido_oob_list", map[string]any{})
@@ -409,17 +431,9 @@ func TestOOBListTool(t *testing.T) {
 		}
 	})
 
-	t.Run("filters by protocol and tag across pages", func(t *testing.T) {
+	t.Run("filters by protocol and tag newest-first across backward pages", func(t *testing.T) {
 		env := newOOBTestEnv(t, tools.Options{})
-		env.Mock.On("ListOOBInteractions", map[string]any{
-			"oobInteractions": map[string]any{
-				"count": map[string]any{"value": 3},
-				"edges": []map[string]any{
-					oobNodeFixture("1", "ssrf-1111", "DNS", 1700000001000, "q", nil, nil),
-				},
-				"pageInfo": map[string]any{"hasNextPage": true, "endCursor": "cur-1"},
-			},
-		})
+		// Page 1 (newest) has 2 non-matching and 3 matching.
 		env.Mock.On("ListOOBInteractions", map[string]any{
 			"oobInteractions": map[string]any{
 				"count": map[string]any{"value": 3},
@@ -433,7 +447,30 @@ func TestOOBListTool(t *testing.T) {
 						"from":       "c@d.example",
 					}),
 				},
-				"pageInfo": map[string]any{"hasNextPage": false, "endCursor": "cur-3"},
+				"pageInfo": map[string]any{
+					"hasNextPage":     false,
+					"hasPreviousPage": true,
+					"startCursor":     "cur-2",
+					"endCursor":       "cur-3",
+				},
+			},
+		})
+		// Page 2 (older, before cur-2) has 1 matching.
+		env.Mock.On("ListOOBInteractions", map[string]any{
+			"oobInteractions": map[string]any{
+				"count": map[string]any{"value": 3},
+				"edges": []map[string]any{
+					oobNodeFixture("1", "ssrf-1111", "SMTP", 1700000001000, "mail0", nil, map[string]any{
+						"__typename": "OOBInteractionMetadataSmtp",
+						"from":       "old@b.example",
+					}),
+				},
+				"pageInfo": map[string]any{
+					"hasNextPage":     true,
+					"hasPreviousPage": false,
+					"startCursor":     "cur-1",
+					"endCursor":       "cur-1",
+				},
 			},
 		})
 
@@ -445,8 +482,76 @@ func TestOOBListTool(t *testing.T) {
 			t.Fatalf("unexpected error: %s", contentText(res))
 		}
 		out := testutil.UnmarshalToolResult[tools.OOBListOutput](t, res)
-		if len(out.Interactions) != 1 || out.Interactions[0].ID != "3" || out.Interactions[0].SMTPFrom != "c@d.example" {
+		if len(out.Interactions) != 2 ||
+			out.Interactions[0].ID != "3" || out.Interactions[0].SMTPFrom != "c@d.example" ||
+			out.Interactions[1].ID != "1" || out.Interactions[1].SMTPFrom != "old@b.example" {
 			t.Fatalf("filtered result = %+v", out.Interactions)
+		}
+		if before := env.Mock.LastVariables("ListOOBInteractions")["before"]; before != "cur-2" {
+			t.Fatalf("second request before = %v, want cur-2", before)
+		}
+	})
+
+	t.Run("filtered backward paging resumes cleanly with after cursor", func(t *testing.T) {
+		env := newOOBTestEnv(t, tools.Options{})
+		env.Mock.On("ListOOBInteractions", map[string]any{
+			"oobInteractions": map[string]any{
+				"count": map[string]any{"value": 3},
+				"edges": []map[string]any{
+					oobNodeFixture("1", "ssrf-1111", "DNS", 1700000001000, "q1", nil, nil),
+					oobNodeFixture("2", "other-2222", "DNS", 1700000002000, "q2", nil, nil),
+					oobNodeFixture("3", "ssrf-3333", "DNS", 1700000003000, "q3", nil, nil),
+				},
+				"pageInfo": map[string]any{
+					"hasNextPage":     false,
+					"hasPreviousPage": false,
+					"startCursor":     "cur-1",
+					"endCursor":       "cur-3",
+				},
+			},
+		})
+		// Second call passes nextCursor as after -> sent as before=cur-2.
+		env.Mock.On("ListOOBInteractions", map[string]any{
+			"oobInteractions": map[string]any{
+				"count": map[string]any{"value": 3},
+				"edges": []map[string]any{
+					oobNodeFixture("1", "ssrf-1111", "DNS", 1700000001000, "q1", nil, nil),
+				},
+				"pageInfo": map[string]any{
+					"hasNextPage":     true,
+					"hasPreviousPage": false,
+					"startCursor":     "cur-1",
+					"endCursor":       "cur-1",
+				},
+			},
+		})
+
+		res1 := env.CallTool(t, "caido_oob_list", map[string]any{
+			"tag":   "ssrf",
+			"limit": 1,
+		})
+		if res1.IsError {
+			t.Fatalf("unexpected error: %s", contentText(res1))
+		}
+		out1 := testutil.UnmarshalToolResult[tools.OOBListOutput](t, res1)
+		if len(out1.Interactions) != 1 || out1.Interactions[0].ID != "3" || !out1.HasMore || out1.NextCursor != "cur-2" {
+			t.Fatalf("page 1 = %+v, want id=3 hasMore=true nextCursor=cur-2", out1)
+		}
+
+		res2 := env.CallTool(t, "caido_oob_list", map[string]any{
+			"tag":   "ssrf",
+			"limit": 1,
+			"after": out1.NextCursor,
+		})
+		if res2.IsError {
+			t.Fatalf("unexpected error: %s", contentText(res2))
+		}
+		out2 := testutil.UnmarshalToolResult[tools.OOBListOutput](t, res2)
+		if len(out2.Interactions) != 1 || out2.Interactions[0].ID != "1" || out2.HasMore {
+			t.Fatalf("page 2 = %+v, want id=1 hasMore=false", out2)
+		}
+		if before := env.Mock.LastVariables("ListOOBInteractions")["before"]; before != "cur-2" {
+			t.Fatalf("resumed request before = %v, want cur-2", before)
 		}
 	})
 
@@ -544,7 +649,12 @@ func TestOOBWaitSubscriptionCatchupDedupAndRedaction(t *testing.T) {
 					oobNodeFixture("1", "ssrf-0000", "HTTP", 999, "GET /old HTTP/1.1\r\n\r\n", nil, nil),
 					oobNodeFixture("2", "ssrf-aaaa", "HTTP", 1005, "GET /catchup HTTP/1.1\r\nAuthorization: Bearer x\r\n\r\n", nil, nil),
 				},
-				"pageInfo": map[string]any{"hasNextPage": false, "endCursor": "cur-2"},
+				"pageInfo": map[string]any{
+					"hasNextPage":     false,
+					"hasPreviousPage": false,
+					"startCursor":     "cur-1",
+					"endCursor":       "cur-2",
+				},
 			},
 		})
 
@@ -662,9 +772,14 @@ func TestOOBWaitSubscriptionCatchupDedupAndRedaction(t *testing.T) {
 		})
 		srv.mock.On("ListOOBInteractions", map[string]any{
 			"oobInteractions": map[string]any{
-				"count":    map[string]any{"value": 0},
-				"edges":    []map[string]any{},
-				"pageInfo": map[string]any{"hasNextPage": false, "endCursor": nil},
+				"count": map[string]any{"value": 0},
+				"edges": []map[string]any{},
+				"pageInfo": map[string]any{
+					"hasNextPage":     false,
+					"hasPreviousPage": false,
+					"startCursor":     nil,
+					"endCursor":       nil,
+				},
 			},
 		})
 
@@ -683,24 +798,36 @@ func TestOOBWaitSubscriptionCatchupDedupAndRedaction(t *testing.T) {
 		}
 	})
 
-	t.Run("multi-page catch-up pages until match and passes endCursor", func(t *testing.T) {
+	t.Run("newest-first multi-page catch-up finds match on page 2 passing before cursor", func(t *testing.T) {
 		srv := newSubTestServer(t, nil)
+		// Page 1 (newest) has no tag match, all >= since; pages backward via startCursor.
 		srv.mock.On("ListOOBInteractions", map[string]any{
 			"oobInteractions": map[string]any{
-				"count": map[string]any{"value": 2},
+				"count": map[string]any{"value": 102},
 				"edges": []map[string]any{
-					oobNodeFixture("1", "ssrf-0000", "HTTP", 999, "GET /old HTTP/1.1\r\n\r\n", nil, nil),
+					oobNodeFixture("101", "other-1010", "HTTP", 1010, "GET /other HTTP/1.1\r\n\r\n", nil, nil),
 				},
-				"pageInfo": map[string]any{"hasNextPage": true, "endCursor": "cur-p1"},
+				"pageInfo": map[string]any{
+					"hasNextPage":     false,
+					"hasPreviousPage": true,
+					"startCursor":     "cur-start-p2",
+					"endCursor":       "cur-101",
+				},
 			},
 		})
+		// Page 2 (older, before cur-start-p2) has the matching callback.
 		srv.mock.On("ListOOBInteractions", map[string]any{
 			"oobInteractions": map[string]any{
-				"count": map[string]any{"value": 2},
+				"count": map[string]any{"value": 102},
 				"edges": []map[string]any{
 					oobNodeFixture("2", "ssrf-aaaa", "HTTP", 1005, "GET /hit HTTP/1.1\r\n\r\n", nil, nil),
 				},
-				"pageInfo": map[string]any{"hasNextPage": false, "endCursor": "cur-p2"},
+				"pageInfo": map[string]any{
+					"hasNextPage":     true,
+					"hasPreviousPage": false,
+					"startCursor":     "cur-start-p1",
+					"endCursor":       "cur-2",
+				},
 			},
 		})
 
@@ -724,8 +851,58 @@ func TestOOBWaitSubscriptionCatchupDedupAndRedaction(t *testing.T) {
 		if calls := srv.mock.Calls("ListOOBInteractions"); calls != 2 {
 			t.Fatalf("ListOOBInteractions calls = %d, want 2", calls)
 		}
-		if after := srv.mock.LastVariables("ListOOBInteractions")["after"]; after != "cur-p1" {
-			t.Fatalf("second request after = %v, want cur-p1", after)
+		if before := srv.mock.LastVariables("ListOOBInteractions")["before"]; before != "cur-start-p2" {
+			t.Fatalf("second request before = %v, want cur-start-p2", before)
+		}
+	})
+
+	t.Run("stops paging early when an edge has timestamp < since", func(t *testing.T) {
+		srv := newSubTestServer(t, func(conn *websocket.Conn, subID string) {
+			time.Sleep(15 * time.Millisecond)
+			_ = conn.WriteJSON(map[string]any{
+				"id":   subID,
+				"type": "next",
+				"payload": map[string]any{
+					"data": map[string]any{
+						"createdOOBInteraction": map[string]any{
+							"interactionEdge": oobNodeFixture("3", "ssrf-live", "DNS", 1020, "dns", nil, nil),
+						},
+					},
+				},
+			})
+		})
+		srv.mock.On("ListOOBInteractions", map[string]any{
+			"oobInteractions": map[string]any{
+				"count": map[string]any{"value": 500},
+				"edges": []map[string]any{
+					oobNodeFixture("1", "ssrf-0000", "HTTP", 999, "GET /old HTTP/1.1\r\n\r\n", nil, nil),
+					oobNodeFixture("2", "other-2222", "HTTP", 1005, "GET /other HTTP/1.1\r\n\r\n", nil, nil),
+				},
+				"pageInfo": map[string]any{
+					"hasNextPage":     false,
+					"hasPreviousPage": true,
+					"startCursor":     "cur-start-p2",
+					"endCursor":       "cur-2",
+				},
+			},
+		})
+
+		session := srv.mcpSession(t, tools.Options{})
+		res := callMCPTool(t, session, "caido_oob_wait", map[string]any{
+			"since":      1000,
+			"tag":        "ssrf",
+			"untilCount": 1,
+			"waitMs":     2000,
+		})
+		if res.IsError {
+			t.Fatalf("unexpected error: %s", contentText(res))
+		}
+		out := testutil.UnmarshalToolResult[tools.OOBWaitOutput](t, res)
+		if out.TimedOut || len(out.Interactions) != 1 || out.Interactions[0].ID != "3" {
+			t.Fatalf("got %+v, want live interaction id=3", out)
+		}
+		if calls := srv.mock.Calls("ListOOBInteractions"); calls != 1 {
+			t.Fatalf("ListOOBInteractions calls = %d, want 1 (must stop once timestamp < since)", calls)
 		}
 	})
 
@@ -737,7 +914,12 @@ func TestOOBWaitSubscriptionCatchupDedupAndRedaction(t *testing.T) {
 				"edges": []map[string]any{
 					oobNodeFixture("1", "ssrf-1111", "DNS", 1005, "dns", nil, nil),
 				},
-				"pageInfo": map[string]any{"hasNextPage": true, "endCursor": "cur-p1"},
+				"pageInfo": map[string]any{
+					"hasNextPage":     false,
+					"hasPreviousPage": true,
+					"startCursor":     "cur-start-p1",
+					"endCursor":       "cur-p1",
+				},
 			},
 		})
 
@@ -762,4 +944,57 @@ func TestOOBWaitSubscriptionCatchupDedupAndRedaction(t *testing.T) {
 			t.Fatalf("ListOOBInteractions calls = %d, want 1", calls)
 		}
 	})
+}
+
+func TestOOBNoProjectSelectedHint(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"errors": []map[string]string{
+				{"message": "Operation error"},
+			},
+		})
+	}))
+	t.Cleanup(srv.Close)
+
+	client, err := caido.NewClient(caido.Options{
+		URL:  srv.URL,
+		Auth: caido.PATAuth("test-token"),
+	})
+	if err != nil {
+		t.Fatalf("caido.NewClient: %v", err)
+	}
+	mcpServer := mcp.NewServer(&mcp.Implementation{Name: "test", Version: "0"}, nil)
+	if _, err := tools.RegisterAllWith(context.Background(), mcpServer, client, tools.Options{}); err != nil {
+		t.Fatalf("RegisterAllWith: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	st, ct := mcp.NewInMemoryTransports()
+	go func() { _, _ = mcpServer.Connect(ctx, st, nil) }()
+	session, err := mcp.NewClient(&mcp.Implementation{Name: "cli", Version: "0"}, nil).Connect(ctx, ct, nil)
+	if err != nil {
+		t.Fatalf("mcp connect: %v", err)
+	}
+	t.Cleanup(func() { _ = session.Close() })
+
+	for _, tc := range []struct {
+		tool string
+		args map[string]any
+	}{
+		{"caido_oob_session", map[string]any{}},
+		{"caido_oob_list", map[string]any{}},
+		{"caido_oob_clear", map[string]any{}},
+	} {
+		t.Run(tc.tool, func(t *testing.T) {
+			res := callMCPTool(t, session, tc.tool, tc.args)
+			if !res.IsError {
+				t.Fatalf("expected error for %s", tc.tool)
+			}
+			if !strings.Contains(contentText(res), "caido_select_project") {
+				t.Fatalf("expected caido_select_project hint in %q", contentText(res))
+			}
+		})
+	}
 }

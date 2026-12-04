@@ -42,7 +42,7 @@ jobs:
       # ship. A binary built with it carries a standard library without any
       # security fix released since, and the vulncheck job (which runs on
       # stable) would not see that.
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: stable
           check-latest: true

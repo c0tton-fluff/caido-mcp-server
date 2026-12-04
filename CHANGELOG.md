@@ -4,6 +4,30 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [4.8.0] - 2026-12-04
+
+Full Caido 0.60.0 native integration: Out-of-Band (OOB) callback sessions with correlated canary tags, real-time GraphQL WebSocket subscriptions (`graphql-transport-ws`), unified batch traffic highlighting, environment-variable Match & Replace replacers, project compression, read-only mTLS client certificate visibility, and IPv6 scope matching parity. Works with Caido 0.57+; OOB, WebSocket message/stream highlighting, env-var tamper replacers, project compression, and client certificates target Caido 0.60+. 86 default MCP tools (2 in `--code-mode`), 6 resources.
+
+### Added
+- **Native Caido 0.60.0 Out-of-Band (`oob`) toolset (#96).** Four typed tools bring native blind vulnerability confirmation (SSRF, XXE, blind command injection, DNS/HTTP/HTTPS/SMTP/LDAP/SMB/FTP/RESPONDER callbacks) directly to the agent without external plugins or polling loops:
+  - `caido_oob_session`: gets or creates the active Caido OOB callback domain, optionally mints up to 20 correlated DNS-safe canary endpoints (`<tag>-<4hex>.<hostname>` with `dns`, `http`, `https` forms), and returns a `since` Unix-ms timestamp for race-free waiting.
+  - `caido_oob_list`: paginated interaction listing with `protocol` and case-insensitive `tag` filters, automatic `matchedTag`/`dnsQueryType`/`smtpFrom` extraction, and `httputil.RedactRawHeaders` + rune-safe truncation on HTTP/HTTPS payloads (`CAIDO_ALLOW_SENSITIVE_HEADERS` honored).
+  - `caido_oob_wait`: race-free real-time callback waiting — subscribes to `createdOOBInteraction` over WebSocket first, runs a catch-up query when `since` is supplied, deduplicates by ID, and redacts HTTP/HTTPS headers.
+  - `caido_oob_clear`: clears recorded OOB interactions in the active session.
+  - All `oob` tools work under `--enforce-scope` (no outbound requests sent to target hosts); write tools (`caido_oob_session`, `caido_oob_clear`) are withheld under `--read-only`.
+- **Authenticated `graphql-transport-ws` subscription client (`internal/gqlsub`) and `caido_wait_for_request` (#96).** Shared subscription client supporting `Origin`, HTTP `Authorization: Bearer`, `connection_init.payload.Authorization`, `ping`/`pong`, and prompt connection teardown on context cancellation, authenticating through the server's `TokenProvider` (serialized OAuth refresher or static token). New read-only `caido_wait_for_request` tool in `history` subscribes to `createdRequest(filter, scopeId)` to wait in real time for matching browser/proxy traffic without polling loops, redacting sensitive headers by default.
+- **Unified batch traffic highlighting (`caido_highlight`) in `history` (#97).** Set or clear color highlights on up to 50 HTTP requests (`updateRequestMetadata`), WebSocket streams (`updateStream`), or WebSocket messages (`updateStreamWsMessage`) with bounded concurrency (8), supporting 7 readable presets (`red`, `orange`, `yellow`, `green`, `blue`, `purple`, `gray`), `#RRGGBB` hex colors, or empty/omitted to clear.
+- **Environment variable replacers in Match & Replace (`operation.env_var`) (#97).** `caido_create_tamper_rule`, `caido_update_tamper_rule`, and `caido_test_tamper_rule` now accept `operation.env_var` (`TamperReplacerInput.environment`), mutually exclusive with `value` and `workflow_id`, enabling zero-secret token injection from Caido `SECRET` environment variables without exposing credentials in model context.
+- **Project compression support (#97).** `caido_create_project` accepts optional `compressed: true` (keeping the pre-0.60 mutation when false), `caido_list_projects` reports `compressionState` (`NOT_COMPRESSED`, `TRAINING`, `APPLYING`, `COMPRESSED`, with automatic fallback on pre-0.60 servers), and new `caido_compress_project` in `admin` triggers background compression (`startProjectCompressTask`) and returns task progress.
+- **Read-only mTLS client certificate listing (`caido_list_client_certificates`) in `admin` (#97).** Reports configured client certificates (`id`, `enabled`, `rank`, `allowlist`, `denylist`, subject, issuer, validity, fingerprint) — strictly read-only metadata, never private keys or passwords.
+
+### Changed
+- **Vendored Caido schema upgraded from `0.59.0` to `0.60.0` (#96).** All SDK operations, hand-written queries/mutations, and both new GraphQL subscription documents validate against the published Caido `0.60.0` schema in tests.
+- **Advertised tool list size updated for 86 default tools (#96, #97).** Measured JSON sizes: `111.6 KB` default (86 tools), `72.2 KB` `--compact`, `48.9 KB` `--toolsets core` (33 tools), `27.8 KB` `--toolsets core --compact`. Opt-in `--code-mode` remains 2 tools (`3.4 KB` tool list + `5.1 KB` instructions, -92% vs default).
+
+### Fixed
+- **IPv6 scope matching parity (`internal/scope`) (#97).** `MatchGlob` now strips outer `[...]` brackets on both host and glob and compares non-wildcard IP addresses in canonical `net/netip.Addr` form (so `2001:0db8::1` matches `[2001:db8::1]`), with canonical fallback for IPv6 wildcard globs — matching Caido 0.60.0's IPv6 scope support.
+
 ## [4.7.0] - 2026-11-28
 
 Sandboxed JavaScript Code Mode (`--code-mode` + `caido-cli exec`), WebSocket replay entry reads and draft staging (building on @DavidCarliez's #86), opt-in allowlisted plugin backend calls (`--plugins`, building on @DavidCarliez's #80), and a full security and reliability hardening sweep across auth refresh, credential redaction, replay pipelines, CLI, and the installer. Works with Caido 0.57+; WebSocket replay and plugin backend features target Caido 0.59+. 78 default MCP tools (2 in `--code-mode`), 6 resources.

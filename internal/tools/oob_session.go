@@ -92,7 +92,7 @@ func getOrCreateOOBSession(
 			OpName: "GetOOBSession",
 			Query:  getOOBSessionQuery,
 		}, &gql.Response{Data: &data}); err != nil {
-			return nil, fmt.Errorf("get OOB session: %w", err)
+			return nil, wrapOOBError("get OOB session", err)
 		}
 		if data.OOBSession != nil {
 			return data.OOBSession, nil
@@ -109,7 +109,7 @@ func getOrCreateOOBSession(
 		OpName: "CreateOOBSession",
 		Query:  createOOBSessionMutation,
 	}, &gql.Response{Data: &data}); err != nil {
-		return nil, fmt.Errorf("create OOB session: %w", err)
+		return nil, wrapOOBError("create OOB session", err)
 	}
 	if data.CreateOOBSession.Error != nil {
 		return nil, data.CreateOOBSession.Error.err("create OOB session")
